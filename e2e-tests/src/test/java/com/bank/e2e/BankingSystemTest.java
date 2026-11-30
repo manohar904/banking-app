@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -389,6 +390,39 @@ class BankingSystemTest {
         assertThat(system.traces.hasSpan("gateway", traceId)).isTrue();
         assertThat(system.traces.hasSpan("account-service", traceId)).isTrue();
         assertThat(system.traces.hasSpan("customer-service", traceId)).isTrue();
+    }
+
+    /**
+     * A deposit only involves account-service, but its event goes on through Kafka to customer-service
+     * (for the email). Sending and reading that event belong to the deposit's trace.
+     */
+    @Test
+    void anEventFromARequestStaysInThatRequestsTrace() throws Exception {
+        long account = newAccount(newCustomer(uniqueEmail()));
+        String traceId = UUID.randomUUID().toString().replace("-", "");
+
+        Browser.Response deposited = staff.postWithHeader("/api/accounts/" + account + "/deposit",
+                "{\"amount\": 7.00}", "traceparent", "00-" + traceId + "-00f067aa0ba902b7-01");
+        assertThat(deposited.status()).isEqualTo(200);
+
+        List<String> traceparents = new ArrayList<>();
+        readTopic("bank.events", record -> {
+            if (String.valueOf(account).equals(record.key()) && record.value().contains("MONEY_DEPOSITED")) {
+                var header = record.headers().lastHeader("traceparent");
+                traceparents.add(header == null ? "none" : new String(header.value(), StandardCharsets.UTF_8));
+                return true;
+            }
+            return false;
+        });
+        assertThat(traceparents.get(0)).startsWith("00-" + traceId + "-");
+
+        Instant deadline = Instant.now().plusSeconds(20);
+        while (!(system.traces.hasSpan("account-service", traceId, "bank.events send")
+                && system.traces.hasSpan("customer-service", traceId)) && Instant.now().isBefore(deadline)) {
+            Thread.sleep(200);
+        }
+        assertThat(system.traces.hasSpan("account-service", traceId, "bank.events send")).isTrue();
+        assertThat(system.traces.hasSpan("customer-service", traceId)).as("email reader joined the trace").isTrue();
     }
 
     @Test

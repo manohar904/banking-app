@@ -39,6 +39,15 @@ final class TraceReceiver implements AutoCloseable {
         return exports.stream().anyMatch(export -> contains(export, name) && contains(export, traceId));
     }
 
+    /** Like hasSpan, for a span with this name. Span names are stored as plain text too. */
+    boolean hasSpan(String service, String traceIdHex, String spanName) {
+        byte[] traceId = HexFormat.of().parseHex(traceIdHex);
+        byte[] name = service.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] span = spanName.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return exports.stream().anyMatch(export ->
+                contains(export, name) && contains(export, traceId) && contains(export, span));
+    }
+
     private static boolean contains(byte[] haystack, byte[] needle) {
         outer:
         for (int i = 0; i <= haystack.length - needle.length; i++) {

@@ -145,7 +145,8 @@ public class ApiProxyController {
             return authUrl;
         }
         if (path.equals("/api/customers") || path.startsWith("/api/customers/")
-                || path.equals("/api/help-requests") || path.startsWith("/api/help-requests/")) {
+                || path.equals("/api/help-requests") || path.startsWith("/api/help-requests/")
+                || path.equals("/api/notifications") || path.startsWith("/api/notifications/")) {
             return customerUrl;
         }
         if (path.equals("/api/accounts") || path.startsWith("/api/accounts/")

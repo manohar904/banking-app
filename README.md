@@ -221,6 +221,19 @@ customer's page. Customers can see the setting but not change it. They use the s
 emails arrive late if Kafka is down. Failed sends are retried for about an hour, a repeated event doesn't
 send a second email, and turning this on doesn't email anyone about earlier transactions.
 
+### Notifications
+
+Customers also see the same messages in the app: **Notifications** in the menu shows a count of new ones,
+and opening it lists the latest 30, newest first, and marks them read. Unlike emails they can't be
+turned off and need no email account. Staff have none. They are kept for 90 days and removed with the
+customer.
+
+`customer-service` reads the events in its own Kafka consumer group, `notifications`, separate from
+the emails, so a slow mail server never holds up the count, and a repeated event shows once. The page
+checks for new ones every minute while it is in view, but stops after 25 minutes without anyone
+using it, so an open page is still signed out after 30 minutes unused. Only events after this was
+added show up.
+
 ### Loans
 
 Customers apply for a loan on their page (**Apply for a loan**): an amount from 100.00 to 50,000.00, a

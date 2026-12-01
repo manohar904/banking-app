@@ -24,6 +24,8 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/help-requests").hasRole("CUSTOMER")
                 .requestMatchers("/api/help-requests", "/api/help-requests/*", "/api/help-requests/*/messages",
                         "/api/help-requests/*/close")
-                .hasAnyRole(ServiceSecurity.PEOPLE));
+                .hasAnyRole(ServiceSecurity.PEOPLE)
+                // Notifications: each customer reads their own. Staff have none.
+                .requestMatchers("/api/notifications", "/api/notifications/read").hasRole("CUSTOMER"));
     }
 }

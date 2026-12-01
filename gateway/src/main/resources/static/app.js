@@ -1,4 +1,5 @@
-"use strict";
+    if (document.visibilityState !== "visible" || $("user-menu").hidden || isStaff()) return;
+    if (Date.now() - lastActivity > NOTIFICATION_IDLE_MS) return;"use strict";
 
 const CUSTOMER_PAGE_SIZE = 20;
 const TRANSACTION_PAGE_SIZE = 10;
@@ -2271,7 +2272,9 @@ async function showApp(user) {
   $("new-customer").hidden = !isStaff();
   $("audit-log").hidden = !isStaff();
   $("sidebar").hidden = !isStaff();
+  $("notifications").hidden = isStaff();
   document.body.classList.toggle("customer-view", !isStaff());
+  if (!isStaff()) watchNotifications();
 
   if (isStaff()) {
     renderDetail();
@@ -2421,6 +2424,69 @@ $("two-step-form").onsubmit = async (event) => {
     action.disabled = false;
   }
 };
+
+/* Notifications: the same things as transaction emails, for customers, with a count of new ones. */
+
+const NOTIFICATION_CHECK_MS = 60_000;
+// Each check counts as using the session, so checks stop once nobody has touched the page for a while.
+// Otherwise a page left open would never be signed out after 30 minutes unused.
+const NOTIFICATION_IDLE_MS = 25 * 60_000;
+let notificationTimer = null;
+let lastActivity = Date.now();
+for (const kind of ["pointerdown", "keydown", "scroll", "touchstart"]) {
+  document.addEventListener(kind, () => { lastActivity = Date.now(); }, { passive: true, capture: true });
+}
+
+function showUnreadCount(unread) {
+  const count = $("notifications-count");
+  count.textContent = unread > 99 ? "99+" : String(unread);
+  count.hidden = unread === 0;
+  $("notifications").setAttribute("aria-label", unread === 0 ? "Notifications" : `Notifications, ${unread} new`);
+}
+
+/** Checks for new ones now and then every minute, while the page is open, in view and in use. */
+function watchNotifications() {
+  clearInterval(notificationTimer);
+  const check = async () => {
+    if (document.visibilityState !== "visible" || $("user-menu").hidden || isStaff()) return;
+    if (Date.now() - lastActivity > NOTIFICATION_IDLE_MS) return;
+    try {
+      showUnreadCount((await api("/api/notifications")).unread);
+    } catch {
+      // Shown again at the next check; a signed-out session is handled by api().
+    }
+  };
+  check();
+  notificationTimer = setInterval(check, NOTIFICATION_CHECK_MS);
+}
+
+async function openNotifications() {
+  let inbox;
+  try {
+    inbox = await api("/api/notifications");
+  } catch (error) {
+    toast(error.message, "error");
+    return;
+  }
+  const { latest } = inbox;
+  $("notifications-empty").hidden = latest.length > 0;
+  // The ones that were new stay highlighted while the list is open, though they now count as read.
+  $("notifications-list").replaceChildren(...latest.map((item) => el("li", { class: item.read ? "" : "unread" },
+    el("strong", {}, item.title),
+    item.detail ? el("small", {}, item.detail) : null,
+    el("small", {}, dateFormat.format(new Date(item.createdAt))))));
+  $("notifications-dialog").showModal();
+  if (inbox.unread > 0) {
+    try {
+      await api("/api/notifications/read", { method: "POST", body: { upToId: latest[0].id } });
+      showUnreadCount(0);
+    } catch {
+      // Still shown as new next time; nothing else depends on it.
+    }
+  }
+}
+
+$("notifications").onclick = openNotifications;
 
 /* Signed-in devices: where this person is signed in, and signing the others out. */
 

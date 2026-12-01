@@ -3,7 +3,7 @@
 # here (see compose.yaml). Runs as "admin" on every start, once all three brokers are up. Safe to
 # repeat: a topic or rule that is already there is left as it is.
 #
-#   bank       the four apps: write events and heartbeats, and read events (transaction emails)
+#   bank       the four apps: write events and heartbeats, and read events (emails, notifications)
 #   filebeat   write log lines
 #   logstash   read events, heartbeats and log lines, to copy them to Elasticsearch
 #   admin      Kafka itself, and this script: anything
@@ -29,7 +29,7 @@ allow() {
 echo "The apps may write events and heartbeats, and read events"
 allow --allow-principal User:bank --operation Write --operation Describe --topic bank.events --topic bank.health
 allow --allow-principal User:bank --operation Read --topic bank.events
-allow --allow-principal User:bank --operation Read --group transaction-emails
+allow --allow-principal User:bank --operation Read --group transaction-emails --group notifications
 
 echo "Filebeat may write log lines"
 allow --allow-principal User:filebeat --operation Write --operation Describe --topic bank.logs

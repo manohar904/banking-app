@@ -20,6 +20,7 @@ import com.bank.common.security.InternalTokens;
 import com.bank.common.security.TestGateway;
 import com.bank.customer.AccountServiceClient;
 import com.bank.customer.AuthServiceClient;
+import com.bank.customer.Notifications;
 import com.bank.customer.TransactionEmails;
 import com.jayway.jsonpath.JsonPath;
 import java.io.IOException;
@@ -102,6 +103,9 @@ class CustomerApiIntegrationTest {
 
     @Autowired
     private TransactionEmails transactionEmails;
+
+    @Autowired
+    private Notifications notifications;
 
     @Autowired
     private ConcurrentKafkaListenerContainerFactory<?, ?> kafkaListeners;
@@ -550,6 +554,109 @@ class CustomerApiIntegrationTest {
 
     private java.sql.Timestamp sentAt(String eventId) {
         return jdbc.queryForObject("select sent_at from transaction_emails where event_id = ?", java.sql.Timestamp.class, eventId);
+    }
+
+    // Notifications: the bell in the app.
+
+    @Test
+    void aDepositShowsInTheCustomersNotificationsWordedLikeTheEmail() throws Exception {
+        long customer = createCustomer();
+
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", customer, "1234.50", "2000.00"));
+
+        mockMvc.perform(asCustomer(customer, get("/api/notifications")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unread").value(1))
+                .andExpect(jsonPath("$.latest[0].title").value("Deposit of 1,234.50 to your account ending 7265"))
+                .andExpect(jsonPath("$.latest[0].detail").value("New balance: 2,000.00"))
+                .andExpect(jsonPath("$.latest[0].read").value(false));
+    }
+
+    @Test
+    void notificationsAreShownEvenWithTransactionEmailsTurnedOff() throws Exception {
+        long customer = createCustomer();
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false)
+                .andExpect(status().isOk());
+
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_WITHDRAWN", customer, "5.00", "1.00"));
+
+        mockMvc.perform(asCustomer(customer, get("/api/notifications"))).andExpect(jsonPath("$.unread").value(1));
+    }
+
+    @Test
+    void eachCustomerOnlySeesTheirOwnAndStaffHaveNone() throws Exception {
+        long ada = createCustomer();
+        long grace = createCustomer();
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", ada, "5.00", "5.00"));
+
+        mockMvc.perform(asCustomer(grace, get("/api/notifications")))
+                .andExpect(jsonPath("$.unread").value(0))
+                .andExpect(jsonPath("$.latest").isEmpty());
+        mockMvc.perform(asStaff(get("/api/notifications"))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void markingAsReadLeavesOnesThatArrivedSinceUnread() throws Exception {
+        long customer = createCustomer();
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", customer, "1.00", "1.00"));
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", customer, "2.00", "3.00"));
+        Number newest = JsonPath.read(mockMvc.perform(asCustomer(customer, get("/api/notifications")))
+                .andReturn().getResponse().getContentAsString(), "$.latest[0].id");
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", customer, "4.00", "7.00"));
+
+        mockMvc.perform(asCustomer(customer, post("/api/notifications/read"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"upToId\": " + newest + "}"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(asCustomer(customer, get("/api/notifications")))
+                .andExpect(jsonPath("$.unread").value(1))
+                .andExpect(jsonPath("$.latest[0].title").value("Deposit of 4.00 to your account ending 7265"))
+                .andExpect(jsonPath("$.latest[0].read").value(false))
+                .andExpect(jsonPath("$.latest[1].read").value(true));
+    }
+
+    @Test
+    void anotherCustomersNotificationsCannotBeMarkedRead() throws Exception {
+        long ada = createCustomer();
+        long grace = createCustomer();
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", ada, "5.00", "5.00"));
+
+        mockMvc.perform(asCustomer(grace, post("/api/notifications/read"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"upToId\": " + Long.MAX_VALUE + "}"))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(asCustomer(ada, get("/api/notifications"))).andExpect(jsonPath("$.unread").value(1));
+    }
+
+    @Test
+    void aRepeatedEventShowsOnceAndOneForADeletedCustomerIsIgnored() throws Exception {
+        long customer = createCustomer();
+        String event = moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", customer, "5.00", "5.00");
+
+        notifications.handle(event);
+        notifications.handle(event);
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", Long.MAX_VALUE, "5.00", "5.00"));
+        notifications.handle("{\"type\":\"CUSTOMER_CREATED\",\"data\":{}}");
+        notifications.handle("not json");
+
+        mockMvc.perform(asCustomer(customer, get("/api/notifications"))).andExpect(jsonPath("$.unread").value(1));
+        assertThat(jdbc.queryForObject("select count(*) from notifications where customer_id = ?", Long.class,
+                Long.MAX_VALUE)).isZero();
+    }
+
+    @Test
+    void deletingACustomerRemovesTheirNotifications() throws Exception {
+        long customer = createCustomer();
+        notifications.handle(moneyEvent(UUID.randomUUID().toString(), "MONEY_DEPOSITED", customer, "5.00", "5.00"));
+
+        mockMvc.perform(asStaff(delete("/api/customers/{id}", customer))).andExpect(status().isNoContent());
+
+        assertThat(jdbc.queryForObject("select count(*) from notifications where customer_id = ?", Long.class,
+                customer)).isZero();
+    }
+
+    private static MockHttpServletRequestBuilder asCustomer(long customer, MockHttpServletRequestBuilder request) {
+        return as(gateway.forUser(customer + 1000, "CUSTOMER", customer), request);
     }
 
     private void deliver(String type, long customer, String amount, String balance) {

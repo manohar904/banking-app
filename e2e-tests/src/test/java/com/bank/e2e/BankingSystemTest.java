@@ -552,6 +552,24 @@ class BankingSystemTest {
         assertThat(customer.get("/api/auth/me").status()).isEqualTo(401);
     }
 
+    /** The deposit's event travels account-service, Kafka, customer-service, and shows in the customer's bell. */
+    @Test
+    void aDepositShowsInTheCustomersNotifications() throws Exception {
+        Holder ada = holder(); // opens the account with a deposit of 50.00
+        Browser customer = signedIn(ada.email(), PASSWORD);
+
+        Instant deadline = Instant.now().plusSeconds(30);
+        Browser.Response inbox = customer.get("/api/notifications");
+        while (inbox.<Integer>read("$.unread") == 0 && Instant.now().isBefore(deadline)) {
+            Thread.sleep(250);
+            inbox = customer.get("/api/notifications");
+        }
+
+        assertThat(inbox.<Integer>read("$.unread")).isEqualTo(1);
+        assertThat(inbox.<String>read("$.latest[0].title")).startsWith("Deposit of 50.00 to your account ending");
+        assertThat(staff.get("/api/notifications").status()).as("staff have none").isEqualTo(403);
+    }
+
     // Kafka and monitoring.
 
     @Test

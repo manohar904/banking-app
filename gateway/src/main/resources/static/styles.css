@@ -656,3 +656,24 @@ textarea { resize: vertical; min-height: 96px; }
 .chart-tooltip .chart-row span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .chart-table { margin-top: 8px; }
 .chart-table summary { cursor: pointer; color: var(--muted); font-size: 0.875rem; }
+
+/* Notifications */
+.count-badge {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: var(--surface);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+.wide-dialog { width: min(520px, calc(100vw - 32px)); }
+.notification-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+.notification-list li { padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; }
+.notification-list li.unread { border-color: var(--accent); background: var(--accent-soft); }
+.notification-list strong { display: block; }
+.notification-list small { display: block; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }

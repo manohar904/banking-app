@@ -17,6 +17,7 @@
       <span id="user-email" class="muted user-email"></span>
       <button id="new-customer" class="primary" type="button" hidden>New customer</button>
       <button id="audit-log" type="button" hidden>Audit log</button>
+      <button id="notifications" type="button" hidden aria-label="Notifications">Notifications<span id="notifications-count" class="count-badge" hidden></span></button>
       <button id="help" type="button">Help</button>
       <button id="change-password" type="button">Change password</button>
       <button id="two-step" type="button">Two-step sign-in</button>
@@ -314,6 +315,17 @@
       <div class="actions">
         <button type="button" data-cancel>Close</button>
         <button id="two-step-action" class="primary" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="notifications-dialog" class="wide-dialog">
+    <form method="dialog" novalidate>
+      <h2>Notifications</h2>
+      <p id="notifications-empty" class="muted" hidden>Nothing yet. Money coming in or going out of your accounts will show here.</p>
+      <ul id="notifications-list" class="notification-list"></ul>
+      <div class="actions">
+        <button type="button" data-cancel>Close</button>
       </div>
     </form>
   </dialog>

@@ -1,0 +1,107 @@
+package com.bank.customer;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Locale;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * What to tell a customer about an event, in words. Shared by transaction emails and in-app
+ * notifications, so both always say the same thing.
+ */
+final class TransactionMessages {
+
+    /** One thing to tell one customer. The title is a full sentence without the final full stop. */
+    record Message(String eventId, String type, long customerId, String title, String detail) {
+    }
+
+    /** Exact decimals: as a double, a large amount would show the wrong cents. */
+    private static final JsonMapper JSON =
+            JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
+
+    private TransactionMessages() {
+    }
+
+    /** The event as JSON, or null if it can't be read. */
+    static JsonNode parse(String payload) {
+        try {
+            return JSON.readTree(payload);
+        } catch (JacksonException e) {
+            return null;
+        }
+    }
+
+    /** The message for this event, or null when it is not one a customer is told about. */
+    static Message of(JsonNode event) {
+        String type = event.path("type").asString("");
+        String headline = headline(type);
+        JsonNode data = event.path("data");
+        if (headline == null || !data.has("customerId") || !data.has("accountEnding")
+                || !data.path("amount").isNumber()) {
+            return null; // Events from before these fields existed have no one to tell.
+        }
+        if (data.path("amount").decimalValue().signum() == 0) {
+            return null; // A statement with nothing owed needs no message.
+        }
+        String title = headline.formatted(money(data.path("amount")), data.path("accountEnding").asString());
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(), title,
+                afterwards(data));
+    }
+
+    private static String headline(String eventType) {
+        return switch (eventType) {
+            case "MONEY_DEPOSITED" -> "Deposit of %s to your account ending %s";
+            case "MONEY_WITHDRAWN" -> "Withdrawal of %s from your account ending %s";
+            case "INTEREST_PAID" -> "Interest of %s paid into your account ending %s";
+            case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
+            case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
+            case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";
+            case "LOAN_REPAYMENT_TAKEN" -> "Loan repayment of %s from your account ending %s";
+            case "LOAN_PAYMENT_NOT_TAKEN" -> "Loan payment of %s could not be taken from your account ending %s";
+            case "CARD_PURCHASE" -> "Card purchase of %s on your card ending %s";
+            case "CARD_PAYMENT_TAKEN" -> "Card payment of %s from your account ending %s";
+            case "CARD_STATEMENT" -> "Your statement: %s owed on your card ending %s";
+            case "CARD_LIMIT_NEARLY_REACHED" -> "You now owe %s on your card ending %s, close to its limit";
+            case "SCHEDULED_PAYMENT_NOT_SENT" -> "Scheduled payment of %s could not be sent from your account ending %s";
+            case "SPENDING_ALERT_PASSED" -> "You have spent %s this month from your account ending %s";
+            default -> null;
+        };
+    }
+
+    /**
+     * Where things stand now: an account's new balance, or for a card purchase what is owed on the card.
+     * An event with neither still gets its message, just without this part. Each line ends in a newline.
+     */
+    private static String afterwards(JsonNode data) {
+        if (data.path("minimumPayment").isNumber() && data.has("dueOn")) {
+            String interest = data.path("interest").isNumber() && data.path("interest").decimalValue().signum() > 0
+                    ? "Interest added: " + money(data.path("interest")) + "\n" : "";
+            return interest + "Minimum payment: " + money(data.path("minimumPayment")) + ", due by "
+                    + data.path("dueOn").asString() + "\nPay it all by then and no interest is added.\n";
+        }
+        if (data.path("alertAmount").isNumber()) {
+            return "That is more than the " + money(data.path("alertAmount"))
+                    + " you asked to be told about. Payments still go through as normal.\n"
+                    + "You can change or remove this alert on the account's page.\n";
+        }
+        if (data.path("creditLimit").isNumber()) {
+            return "The card's limit is " + money(data.path("creditLimit"))
+                    + ". Purchases that would go over it are refused.\n";
+        }
+        if (data.path("balanceAfter").isNumber()) {
+            return "New balance: " + money(data.path("balanceAfter")) + "\n";
+        }
+        if (data.path("owedAfter").isNumber()) {
+            return "Now owed on the card: " + money(data.path("owedAfter")) + "\n";
+        }
+        return "";
+    }
+
+    private static String money(JsonNode amount) {
+        BigDecimal exact = amount.decimalValue().setScale(2, RoundingMode.UNNECESSARY);
+        return String.format(Locale.ROOT, "%,.2f", exact);
+    }
+}

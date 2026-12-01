@@ -677,3 +677,19 @@ textarea { resize: vertical; min-height: 96px; }
 .notification-list li.unread { border-color: var(--accent); background: var(--accent-soft); }
 .notification-list strong { display: block; }
 .notification-list small { display: block; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Signed-in devices */
+.device-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.device-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.device-list li > div { min-width: 0; }
+.device-list strong { display: block; }
+.device-list small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.device-list button { flex-shrink: 0; }

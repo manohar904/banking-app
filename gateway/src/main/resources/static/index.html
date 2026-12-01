@@ -21,6 +21,7 @@
       <button id="help" type="button">Help</button>
       <button id="change-password" type="button">Change password</button>
       <button id="two-step" type="button">Two-step sign-in</button>
+      <button id="devices" type="button">Devices</button>
       <button id="sign-out" type="button">Sign out</button>
     </div>
   </header>
@@ -326,6 +327,19 @@
       <ul id="notifications-list" class="notification-list"></ul>
       <div class="actions">
         <button type="button" data-cancel>Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="devices-dialog">
+    <form method="dialog" novalidate>
+      <h2>Signed-in devices</h2>
+      <p class="muted">Where you are signed in now. If you don't recognise one, sign it out and change your password.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <ul id="devices-list" class="device-list"></ul>
+      <div class="actions">
+        <button type="button" data-cancel>Close</button>
+        <button id="devices-sign-out-others" class="danger" type="button">Sign out all other devices</button>
       </div>
     </form>
   </dialog>

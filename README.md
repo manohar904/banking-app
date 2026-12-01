@@ -196,6 +196,21 @@ lost access to their email; changing a login's email turns it off too. Codes use
 as alerts; if email is later turned off, people with two-step on can sign in with their password alone
 (`auth-service` logs a warning), rather than everyone, staff included, being locked out.
 
+### Signed-in devices
+
+**Devices** in the menu lists everywhere the person is signed in: the browser (such as "Safari on
+iPhone"), the kind of network with its address ("This computer", "Tailscale", "Local network" or
+"Internet"), when it signed in and when it was last used. Any other device can be signed out from
+there, or all of them at once with **Sign out all other devices**; the one in use is signed out with
+**Sign out** as usual. It is a guide, not proof: a browser can claim to be anything, and there is no
+location lookup.
+
+The gateway keeps the list in Redis next to the sessions (`bank:devices:{userId}`), with a device id for
+each sign-in. Session ids never leave the gateway; the browser only sees device ids, and one person's
+device ids are refused for anyone else. A device drops off the list when it signs out or its session
+ends after 30 minutes unused. Sessions from before this was added appear once they sign in again (the
+device asking is added straight away).
+
 ### Transaction emails
 
 Customers get an email for every deposit, withdrawal, transfer and loan payment, unless staff turn it off on the

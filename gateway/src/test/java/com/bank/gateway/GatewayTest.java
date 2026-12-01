@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.bank.common.security.Callers;
 import com.bank.common.security.InternalTokens;
+import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -19,6 +20,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
@@ -32,6 +34,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -517,19 +520,149 @@ class GatewayTest {
         assertThat(auth.lastCodeBody.get()).isNull();
     }
 
+    // Signed-in devices. Every test signs in as the same user, so their list starts empty here.
+
+    private static final String CHROME_ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+    private static final String SAFARI_ON_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) "
+            + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1";
+
+    private Browser device(String userAgent) throws Exception {
+        Browser device = new Browser(port, userAgent);
+        assertThat(device.signIn().statusCode()).isEqualTo(204);
+        return device;
+    }
+
+    private void forgetDevices() {
+        redisData.delete("bank:devices:7");
+    }
+
+    @Autowired
+    private StringRedisTemplate redisData;
+
+    @Test
+    void signingInAddsTheDeviceWithoutShowingItsSessionId() throws Exception {
+        forgetDevices();
+        Browser laptop = device(CHROME_ON_WINDOWS);
+
+        HttpResponse<String> list = laptop.get("/api/auth/devices");
+
+        assertThat(list.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.<List<String>>read(list.body(), "$[*].browser")).containsExactly("Chrome on Windows");
+        assertThat(JsonPath.<String>read(list.body(), "$[0].network")).isEqualTo("This computer");
+        assertThat(JsonPath.<Boolean>read(list.body(), "$[0].current")).isTrue();
+        assertThat(JsonPath.<String>read(list.body(), "$[0].lastSeenAt")).isNotBlank();
+        assertThat(list.body()).doesNotContain(laptop.cookie("SESSION"));
+    }
+
+    @Test
+    void anotherDeviceCanBeSignedOutFromHere() throws Exception {
+        forgetDevices();
+        Browser laptop = device(CHROME_ON_WINDOWS);
+        Browser phone = device(SAFARI_ON_IPHONE);
+        String body = laptop.get("/api/auth/devices").body();
+        assertThat(JsonPath.<List<String>>read(body, "$[*].browser"))
+                .containsExactly("Chrome on Windows", "Safari on iPhone"); // this device first
+        String phoneId = JsonPath.<List<String>>read(body, "$[?(@.current == false)].id").get(0);
+
+        assertThat(laptop.write("DELETE", "/api/auth/devices/" + phoneId, "").statusCode()).isEqualTo(204);
+
+        assertThat(phone.get("/api/customers").statusCode()).as("the phone is signed out").isEqualTo(401);
+        assertThat(laptop.get("/api/customers").statusCode()).isEqualTo(200);
+        assertThat(JsonPath.<List<String>>read(laptop.get("/api/auth/devices").body(), "$[*].browser"))
+                .containsExactly("Chrome on Windows");
+        // Gone already, so a second try is a 404.
+        assertThat(laptop.write("DELETE", "/api/auth/devices/" + phoneId, "").statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void thisDeviceIsSignedOutWithSignOutNotFromTheList() throws Exception {
+        forgetDevices();
+        Browser laptop = device(CHROME_ON_WINDOWS);
+        String ownId = JsonPath.read(laptop.get("/api/auth/devices").body(), "$[0].id");
+
+        HttpResponse<String> refused = laptop.write("DELETE", "/api/auth/devices/" + ownId, "");
+
+        assertThat(refused.statusCode()).isEqualTo(400);
+        assertThat(refused.body()).contains("Use Sign out");
+        assertThat(laptop.get("/api/customers").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void signingOutEverywhereElseKeepsOnlyThisDevice() throws Exception {
+        forgetDevices();
+        Browser laptop = device(CHROME_ON_WINDOWS);
+        Browser phone = device(SAFARI_ON_IPHONE);
+        Browser other = device(null);
+
+        HttpResponse<String> answer = laptop.write("POST", "/api/auth/devices/sign-out-others", "");
+
+        assertThat(answer.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.<Integer>read(answer.body(), "$.signedOut")).isEqualTo(2);
+        assertThat(phone.get("/api/customers").statusCode()).isEqualTo(401);
+        assertThat(other.get("/api/customers").statusCode()).isEqualTo(401);
+        assertThat(laptop.get("/api/customers").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void signingOutTakesTheDeviceOffTheList() throws Exception {
+        forgetDevices();
+        Browser laptop = device(CHROME_ON_WINDOWS);
+        Browser phone = device(SAFARI_ON_IPHONE);
+
+        assertThat(phone.write("POST", "/api/auth/logout", "").statusCode()).isEqualTo(204);
+
+        assertThat(JsonPath.<List<String>>read(laptop.get("/api/auth/devices").body(), "$[*].browser"))
+                .containsExactly("Chrome on Windows");
+    }
+
+    @Test
+    void twoStepSignInAddsTheDeviceToo() throws Exception {
+        forgetDevices();
+        auth.twoStep.set(true);
+        Browser phone = new Browser(port, SAFARI_ON_IPHONE);
+        assertThat(phone.signIn().statusCode()).isEqualTo(202);
+        assertThat(phone.write("POST", "/api/auth/login/code", "{\"code\": \"123456\"}").statusCode()).isEqualTo(204);
+
+        String body = phone.get("/api/auth/devices").body();
+
+        assertThat(JsonPath.<List<String>>read(body, "$[*].browser")).containsExactly("Safari on iPhone");
+        assertThat(JsonPath.<Boolean>read(body, "$[0].current")).isTrue();
+    }
+
+    @Test
+    void someoneElsesDeviceCannotBeSignedOut() throws Exception {
+        forgetDevices();
+        Browser laptop = device(CHROME_ON_WINDOWS);
+
+        // Not one of this user's devices, whatever it is.
+        HttpResponse<String> refused = laptop.write("DELETE", "/api/auth/devices/" + UUID.randomUUID(), "");
+
+        assertThat(refused.statusCode()).isEqualTo(404);
+        assertThat(browser.get("/api/auth/devices").statusCode()).as("needs sign-in").isEqualTo(401);
+    }
+
     private static final class Browser {
 
         private final int port;
         private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         private final HttpClient client;
+        private final String userAgent;
 
         Browser(int port) {
+            this(port, null);
+        }
+
+        /** A browser that says what it is, as real ones do in the User-Agent header. */
+        Browser(int port, String userAgent) {
             this.port = port;
+            this.userAgent = userAgent;
             this.client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).cookieHandler(cookies).build();
         }
 
         HttpRequest.Builder request(String path) {
-            return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+            return userAgent == null ? request : request.header("User-Agent", userAgent);
         }
 
         HttpResponse<String> send(HttpRequest.Builder request) throws Exception {

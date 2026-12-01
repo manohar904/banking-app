@@ -52,8 +52,12 @@ public class SignInCodeController {
     private final SecurityContextRepository contexts = new HttpSessionSecurityContextRepository();
     private final SecurityContextHolderStrategy holder = SecurityContextHolder.getContextHolderStrategy();
 
-    SignInCodeController(InternalClients clients, @Value("${bank.services.auth-url}") String authUrl) {
+    private final SignedInDevices devices;
+
+    SignInCodeController(InternalClients clients, @Value("${bank.services.auth-url}") String authUrl,
+            SignedInDevices devices) {
         this.authService = clients.to(authUrl);
+        this.devices = devices;
     }
 
     /** Called from the sign-in failure handler when the password was right and a code was sent. */
@@ -105,6 +109,7 @@ public class SignInCodeController {
         context.setAuthentication(AuthServiceAuthenticationProvider.signedIn(user));
         holder.setContext(context);
         contexts.saveContext(context, request, response);
+        devices.signedIn(request, user);
         response.setStatus(HttpStatus.NO_CONTENT.value());
     }
 

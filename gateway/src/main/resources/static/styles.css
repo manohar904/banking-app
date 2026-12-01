@@ -656,3 +656,19 @@ textarea { resize: vertical; min-height: 96px; }
 .chart-tooltip .chart-row span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .chart-table { margin-top: 8px; }
 .chart-table summary { cursor: pointer; color: var(--muted); font-size: 0.875rem; }
+
+/* Signed-in devices */
+.device-list { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+.device-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.device-list li > div { min-width: 0; }
+.device-list strong { display: block; }
+.device-list small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.device-list button { flex-shrink: 0; }

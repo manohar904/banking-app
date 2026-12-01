@@ -2422,6 +2422,64 @@ $("two-step-form").onsubmit = async (event) => {
   }
 };
 
+/* Signed-in devices: where this person is signed in, and signing the others out. */
+
+async function openDevicesDialog() {
+  showFormError($("devices-dialog").querySelector("form"), null);
+  if (await renderDevices()) $("devices-dialog").showModal();
+}
+
+/** Loads and shows the list. False if it could not be loaded. */
+async function renderDevices() {
+  let devices;
+  try {
+    devices = await api("/api/auth/devices");
+  } catch (error) {
+    toast(error.message, "error");
+    return false;
+  }
+  $("devices-list").replaceChildren(...devices.map((device) => el("li", {},
+    el("div", {},
+      el("strong", {}, device.browser),
+      el("small", {}, `${device.network} · ${device.address}`),
+      el("small", {}, device.current
+        ? `This device · signed in ${dateFormat.format(new Date(device.signedInAt))}`
+        : `Last active ${dateFormat.format(new Date(device.lastSeenAt))} · signed in ${dateFormat.format(new Date(device.signedInAt))}`)),
+    device.current
+      ? el("span", { class: "badge badge-security" }, "This device")
+      : el("button", { type: "button", class: "danger", onclick: (event) => signOutDevice(device, event.target) }, "Sign out"))));
+  $("devices-sign-out-others").hidden = !devices.some((device) => !device.current);
+  return true;
+}
+
+async function signOutDevice(device, button) {
+  button.disabled = true;
+  try {
+    await api(`/api/auth/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+    toast(`${device.browser} is signed out.`);
+  } catch (error) {
+    // Already gone counts as done: the list below will no longer show it.
+    if (error.status !== 404) showFormError($("devices-dialog").querySelector("form"), error.message);
+  }
+  await renderDevices();
+}
+
+$("devices").onclick = openDevicesDialog;
+
+$("devices-sign-out-others").onclick = async (event) => {
+  const button = event.target;
+  button.disabled = true;
+  try {
+    const { signedOut } = await api("/api/auth/devices/sign-out-others", { method: "POST" });
+    toast(signedOut === 1 ? "1 other device is signed out." : `${signedOut} other devices are signed out.`);
+    await renderDevices();
+  } catch (error) {
+    showFormError($("devices-dialog").querySelector("form"), error.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+
 $("audit-log").onclick = () => openAuditLog();
 $("help").onclick = () => openHelp();
 

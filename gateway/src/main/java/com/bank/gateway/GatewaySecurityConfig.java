@@ -34,7 +34,7 @@ public class GatewaySecurityConfig {
             @Value("${" + HttpRedirect.PORT + ":}") String redirectPort,
             @Value("${bank.http-redirect.browser-http-port:0}") int browserHttpPort,
             @Value("${bank.http-redirect.browser-https-port:0}") int browserHttpsPort,
-            @Value("${bank.public-url:}") String publicUrl) throws Exception {
+            @Value("${bank.public-url:}") String publicUrl, SignedInDevices devices) throws Exception {
         String publicHost = publicHost(publicUrl);
         http
                 // Not authenticationProvider(): Spring would also add this bean to a parent manager,
@@ -63,8 +63,11 @@ public class GatewaySecurityConfig {
                         .loginProcessingUrl("/api/auth/login")
                         .usernameParameter("email")
                         .passwordParameter("password")
-                        .successHandler((request, response, authentication) ->
-                                response.setStatus(HttpStatus.NO_CONTENT.value()))
+                        .successHandler((request, response, authentication) -> {
+                            // The session already has its new id here, which is the one to remember.
+                            devices.signedIn(request, (SignedInUser) authentication.getPrincipal());
+                            response.setStatus(HttpStatus.NO_CONTENT.value());
+                        })
                         .failureHandler((request, response, exception) -> {
                             if (exception instanceof SignInCodeRequiredException codeSent) {
                                 SignInCodeController.codeSent(request, response, codeSent);
@@ -86,6 +89,12 @@ public class GatewaySecurityConfig {
                         }))
                 .logout(logout -> logout
                         .logoutUrl("/api/auth/logout")
+                        // Runs before the session is ended, while it still says which device this is.
+                        .addLogoutHandler((request, response, authentication) -> {
+                            if (authentication != null && authentication.getPrincipal() instanceof SignedInUser user) {
+                                devices.signedOut(request, user);
+                            }
+                        })
                         .logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT))
                         .deleteCookies("SESSION"))
                 .exceptionHandling(errors -> errors

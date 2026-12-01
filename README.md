@@ -473,8 +473,10 @@ log lines; in Kibana, search for `traceId:"<id>"`. Every request is traced and k
 `TRACING_SAMPLING_PROBABILITY` (for example `0.1`) to trace fewer. Health checks, metric scrapes and
 background jobs are not traced. Without the monitoring profile, traces are dropped.
 
-An event sent to Kafka is not yet linked to the request that caused it: the outbox sends it later, in
-the background.
+An event stays in the trace of the request that caused it. The outbox sends it a moment later, in the
+background, so it keeps the request's `traceparent` and sends it as a Kafka header: the trace shows a
+`bank.events send` step, then customer-service reading the event (for example to send an email).
+Events from background jobs, such as savings interest, have no request and are sent without a trace.
 
 **Kafka topics**
 

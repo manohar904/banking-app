@@ -29,11 +29,14 @@ public class DomainEvents {
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
     private final String serviceName;
+    private final EventTracing tracing;
 
-    public DomainEvents(JdbcTemplate jdbc, JsonMapper json, @Value("${spring.application.name}") String serviceName) {
+    public DomainEvents(JdbcTemplate jdbc, JsonMapper json, @Value("${spring.application.name}") String serviceName,
+            EventTracing tracing) {
         this.jdbc = jdbc;
         this.json = json;
         this.serviceName = serviceName;
+        this.tracing = tracing;
     }
 
     /** MANDATORY: without a surrounding transaction the event could outlive a change that failed. */
@@ -58,7 +61,7 @@ public class DomainEvents {
         event.put("data", data);
         jdbc.update("insert into audit_log (actor_user_id, actor_role, action, target_id, details) values (?, ?, ?, ?, ?)",
                 actorUserId, actorRole, type, String.valueOf(aggregateId), json.writeValueAsString(data));
-        jdbc.update("insert into outbox_events (aggregate_id, payload) values (?, ?)",
-                String.valueOf(aggregateId), json.writeValueAsString(event));
+        jdbc.update("insert into outbox_events (aggregate_id, payload, traceparent) values (?, ?, ?)",
+                String.valueOf(aggregateId), json.writeValueAsString(event), tracing.currentTraceparent());
     }
 }

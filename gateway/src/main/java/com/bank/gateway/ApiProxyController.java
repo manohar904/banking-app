@@ -153,7 +153,8 @@ public class ApiProxyController {
                 || path.equals("/api/loans") || path.startsWith("/api/loans/")
                 || path.equals("/api/cards") || path.startsWith("/api/cards/")
                 || path.equals("/api/scheduled-payments") || path.startsWith("/api/scheduled-payments/")
-                || path.equals("/api/payees") || path.startsWith("/api/payees/")) {
+                || path.equals("/api/payees") || path.startsWith("/api/payees/")
+                || path.equals("/api/money-requests") || path.startsWith("/api/money-requests/")) {
             return accountUrl;
         }
         return null;

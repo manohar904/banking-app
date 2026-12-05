@@ -348,6 +348,19 @@ as money in; withdrawals, transfers sent, loan repayments and card payments as m
 midnight in `TRANSFER_LIMIT_TIMEZONE`. API: `GET /api/accounts/{id}/summary?months=12` (1 to 24), oldest
 month first. The two colours were checked for colour-blind separation and contrast in light and dark mode.
 
+### Searching transactions
+
+**Search transactions** above an account's list narrows it by who (a saved payee's name, one of the
+customer's other accounts such as "savings", or all or part of an account number), what (money in or out,
+transfers sent or received, deposits, withdrawals, card payments, loans, interest), a date range and an
+amount range. Every filter is optional and they all have to match; the pages and the count cover only the
+matches. Names are turned into account numbers in the browser, because the ledger only holds numbers.
+
+API: `GET /api/accounts/{id}/transactions` takes `direction=IN|OUT`, `type=` (repeatable), `from=` and
+`to=` (days in `TRANSFER_LIMIT_TIMEZONE`, both included), `minAmount=`, `maxAmount=` and `accountNumber=`
+(repeatable, up to 20; part of a number matches). A filter that can never match, such as a start date after
+the end date, is a 400. Without any of them the list is the full history, as before.
+
 ### Savings interest
 
 Savings accounts earn interest at `SAVINGS_ANNUAL_INTEREST_RATE` percent a year (3.00 by default). It is

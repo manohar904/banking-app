@@ -710,3 +710,8 @@ textarea { resize: vertical; min-height: 96px; }
 
 /* A smaller heading inside a section, such as the two lists of money requests. */
 .subhead { margin: 14px 0 6px; font-size: 0.9rem; font-weight: 650; color: var(--muted); }
+
+/* The search above an account's transactions, folded away until opened. */
+.txn-search { margin-bottom: 10px; }
+.txn-search summary { padding: 4px 0 8px; font-weight: 600; cursor: pointer; color: var(--accent); }
+.txn-search .money-form label { flex: 1 1 150px; }

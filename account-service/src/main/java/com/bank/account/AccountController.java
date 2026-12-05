@@ -11,8 +11,10 @@ import com.bank.account.statement.StatementCsv;
 import com.bank.account.statement.StatementPdf;
 import com.bank.common.security.Callers;
 import jakarta.validation.Valid;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +48,7 @@ public class AccountController {
     private final CustomerTransfers customerTransfers;
     private final AccountStatements accountStatements;
     private final SavingsInterest savingsInterest;
+    private final TransactionSearch transactionSearch;
 
     @PostMapping
     public ResponseEntity<AccountResponse> create(@Valid @RequestBody CreateAccountRequest request) {
@@ -108,13 +111,29 @@ public class AccountController {
         return customerTransfers.allowance(id);
     }
 
-    /** Newest entries first unless a sort parameter says otherwise. */
+    /**
+     * Newest entries first unless a sort parameter says otherwise. The other parameters narrow the list:
+     * direction=IN|OUT, type= (repeatable), from= and to= (days, both included), minAmount=, maxAmount=,
+     * and accountNumber= (repeatable; part of the other account's number in a transfer).
+     */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
     @GetMapping("/{id}/transactions")
     public PagedModel<TransactionResponse> listTransactions(
             @PathVariable Long id,
+            @RequestParam(required = false) TransactionSearch.Direction direction,
+            @RequestParam(name = "type", required = false) List<TransactionType> types,
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to,
+            @RequestParam(required = false) BigDecimal minAmount,
+            @RequestParam(required = false) BigDecimal maxAmount,
+            @RequestParam(name = "accountNumber", required = false) List<String> accountNumbers,
             @PageableDefault(sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
-        return new PagedModel<>(accountService.listTransactions(id, pageable));
+        var filter = new TransactionSearch.Filter(direction, types, from, to, minAmount, maxAmount, accountNumbers);
+        if (filter.isEmpty()) {
+            return new PagedModel<>(accountService.listTransactions(id, pageable));
+        }
+        accountService.get(id); // an unknown account is a 404, not an empty result
+        return new PagedModel<>(transactionSearch.search(id, filter, pageable));
     }
 
     /** Money in and out for each of the last months (12 unless months= says otherwise), oldest first. */

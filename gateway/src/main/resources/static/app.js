@@ -23,6 +23,8 @@ function resetState() {
     summary: null,
     transactions: { content: [], page: null },
     transactionPage: 0,
+    // { accountId, open, values, query, error }: the search on the account page, kept while that account is open.
+    transactionSearch: null,
     detailError: null,
     audit: null,
     findAccount: false,
@@ -268,6 +270,7 @@ function closeCustomer() {
 
 async function selectCustomer(id) {
   state.findAccount = false;
+  state.transactionSearch = null;
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
@@ -319,10 +322,11 @@ async function fetchAllAccounts(customerId) {
 
 async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
+  if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
     const [account, transactions, allowance, summary, goal, spendingAlert] = await Promise.all([
       api(`/api/accounts/${id}`),
-      api(`/api/accounts/${id}/transactions?page=${transactionPage}&size=${TRANSACTION_PAGE_SIZE}`),
+      api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
       // The rest of the page still works without the chart, the goal or the spending alert.
       api(`/api/accounts/${id}/summary?months=12`).catch(() => null),
@@ -344,6 +348,30 @@ async function selectAccount(id, transactionPage = 0) {
   } catch (error) {
     if (version !== selectionVersion) return;
     state.detailError = error.message;
+  }
+  renderDetail();
+}
+
+/** One page of the open account's entries, narrowed by its search if there is one. */
+function transactionsPath(accountId, page) {
+  const search = state.transactionSearch;
+  const query = search?.accountId === accountId && search.query ? `&${search.query}` : "";
+  return `/api/accounts/${accountId}/transactions?page=${page}&size=${TRANSACTION_PAGE_SIZE}${query}`;
+}
+
+/** Fetches only the entries, for a new search or another page of one, leaving the rest of the page as it is. */
+async function loadTransactions(page) {
+  const accountId = state.account.id;
+  const version = selectionVersion;
+  try {
+    const transactions = await api(transactionsPath(accountId, page));
+    if (version !== selectionVersion || state.account?.id !== accountId) return;
+    state.transactions = transactions;
+    state.transactionPage = page;
+    if (state.transactionSearch) state.transactionSearch.error = null;
+  } catch (error) {
+    if (version !== selectionVersion || !state.transactionSearch) return;
+    state.transactionSearch.error = error.message;
   }
   renderDetail();
 }
@@ -870,6 +898,8 @@ function accountPanel() {
     spendingAlertSection(account, state.spendingAlert),
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
+    transactionSearchForm(account),
+    searchResultLine(transactions),
     rows.length
       ? el("div", { class: "table-wrap" }, el("table", {},
           el("thead", {}, el("tr", {},
@@ -878,8 +908,135 @@ function accountPanel() {
             el("th", { scope: "col", class: "right" }, "Amount"),
             el("th", { scope: "col", class: "right" }, "Balance"))),
           el("tbody", {}, ...rows)))
-      : el("p", { class: "empty" }, "No transactions yet."),
-    pager(transactions.page, (next) => selectAccount(account.id, next)));
+      : el("p", { class: "empty" }, state.transactionSearch?.query ? "No transactions match this search." : "No transactions yet."),
+    pager(transactions.page, (next) => (state.transactionSearch?.query ? loadTransactions(next) : selectAccount(account.id, next))));
+}
+
+/* ---------- Transaction search ---------- */
+
+/** What the "What" list offers, and the API parameters each one sends. */
+const SEARCH_KINDS = [
+  ["", "Anything", []],
+  ["in", "Money in", [["direction", "IN"]]],
+  ["out", "Money out", [["direction", "OUT"]]],
+  ["TRANSFER_OUT", "Transfers sent", [["type", "TRANSFER_OUT"]]],
+  ["TRANSFER_IN", "Transfers received", [["type", "TRANSFER_IN"]]],
+  ["DEPOSIT", "Deposits", [["type", "DEPOSIT"]]],
+  ["WITHDRAWAL", "Withdrawals", [["type", "WITHDRAWAL"]]],
+  ["CARD_PAYMENT", "Credit card payments", [["type", "CARD_PAYMENT"]]],
+  ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
+  ["INTEREST", "Interest", [["type", "INTEREST"]]],
+];
+
+/**
+ * The account numbers a "Who" entry stands for: digits are (part of) a number; words are matched against
+ * saved payees' names and this customer's other accounts ("savings"). Null when words match nothing.
+ */
+function searchAccountNumbers(text, ownNumber) {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const digits = trimmed.replace(/[\s-]/g, "");
+  if (/^\d+$/.test(digits)) return [digits];
+  const needle = trimmed.toLowerCase();
+  const numbers = new Set();
+  for (const payee of state.payees) {
+    if (payee.name.toLowerCase().includes(needle)) numbers.add(payee.accountNumber);
+  }
+  for (const other of state.accounts) {
+    if (other.accountNumber !== ownNumber && `${other.type} account`.toLowerCase().includes(needle)) {
+      numbers.add(other.accountNumber);
+    }
+  }
+  return numbers.size ? [...numbers].slice(0, 20) : null;
+}
+
+function transactionSearchForm(account) {
+  const search = state.transactionSearch?.accountId === account.id ? state.transactionSearch : null;
+  const values = search?.values ?? {};
+  const who = el("input", {
+    name: "who", autocomplete: "off", placeholder: "Payee or account no.", value: values.who ?? "",
+  });
+  const kind = el("select", { name: "kind" },
+    ...SEARCH_KINDS.map(([value, text]) => el("option", { value, selected: value === (values.kind ?? "") ? "" : null }, text)));
+  const from = el("input", { name: "from", type: "date", value: values.from ?? "" });
+  const to = el("input", { name: "to", type: "date", value: values.to ?? "" });
+  const min = el("input", { name: "min", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", value: values.min ?? "" });
+  const max = el("input", { name: "max", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", value: values.max ?? "" });
+  const error = el("span", { class: "field-error", role: "alert" }, search?.error ?? "");
+
+  const onSubmit = (event) => {
+    event.preventDefault();
+    const entered = {
+      who: who.value, kind: kind.value, from: from.value, to: to.value, min: min.value.trim(), max: max.value.trim(),
+    };
+    const params = new URLSearchParams();
+    for (const [name, value] of SEARCH_KINDS.find(([option]) => option === entered.kind)[2]) params.append(name, value);
+    if (entered.from && entered.to && entered.from > entered.to) {
+      error.textContent = "The From date is after the To date.";
+      return;
+    }
+    if (entered.from) params.append("from", entered.from);
+    if (entered.to) params.append("to", entered.to);
+    for (const [name, value, label] of [["minAmount", entered.min, "smallest"], ["maxAmount", entered.max, "largest"]]) {
+      if (!value) continue;
+      if (!AMOUNT_PATTERN.test(value)) {
+        error.textContent = `Enter the ${label} amount as a number with at most 2 decimals.`;
+        return;
+      }
+      params.append(name, value);
+    }
+    if (entered.min && entered.max && Number(entered.min) > Number(entered.max)) {
+      error.textContent = "The smallest amount is more than the largest.";
+      return;
+    }
+    const numbers = searchAccountNumbers(entered.who, account.accountNumber);
+    if (numbers === null) {
+      error.textContent = `No saved payee or account is called "${entered.who.trim()}". Try their account number.`;
+      return;
+    }
+    if (numbers.some((number) => number.length > 12)) {
+      error.textContent = "An account number has 12 digits.";
+      return;
+    }
+    for (const number of numbers) params.append("accountNumber", number);
+    state.transactionSearch = { accountId: account.id, open: true, values: entered, query: params.toString(), error: null };
+    loadTransactions(0);
+  };
+
+  const clear = el("button", { type: "button" }, "Clear");
+  clear.onclick = () => {
+    state.transactionSearch = { accountId: account.id, open: true, values: {}, query: "", error: null };
+    loadTransactions(0);
+  };
+
+  const details = el("details", { class: "txn-search", open: search?.open ? "" : null },
+    el("summary", {}, "Search transactions"),
+    el("form", { class: "money-form", novalidate: "", onsubmit: onSubmit },
+      el("label", {}, "Who", who),
+      el("label", {}, "What", kind),
+      el("label", {}, "From", from),
+      el("label", {}, "To", to),
+      el("label", {}, "Amount from", min),
+      el("label", {}, "Amount to", max),
+      el("button", { type: "submit", class: "primary" }, "Search"),
+      clear),
+    error);
+  details.addEventListener("toggle", () => {
+    if (state.transactionSearch?.accountId === account.id) {
+      state.transactionSearch.open = details.open;
+    } else if (details.open) {
+      state.transactionSearch = { accountId: account.id, open: true, values: {}, query: "", error: null };
+    }
+  });
+  return details;
+}
+
+/** "3 transactions match", while a search is narrowing the list. */
+function searchResultLine(transactions) {
+  if (!state.transactionSearch?.query || !transactions.page) return null;
+  const total = transactions.page.totalElements;
+  if (total === 0) return null; // The empty-list line says so.
+  return el("p", { class: "muted", role: "status" }, `${total} ${total === 1 ? "transaction matches" : "transactions match"} this search.`);
 }
 
 /** Months the account has been open, newest first, as "YYYY-MM" with a readable label. At most two years. */

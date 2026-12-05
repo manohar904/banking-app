@@ -165,6 +165,64 @@ class AccountApiIntegrationTest {
     }
 
     @Test
+    void searchNarrowsTheHistoryByKindDayAmountAndOtherAccount() throws Exception {
+        long customer = newCustomerId();
+        long account = createAccount(customer);
+        move(account, "deposit", "100.00").andExpect(status().isOk());
+        jdbc.update("update account_transactions set created_at = timestamp with time zone '2026-01-10 12:00:00+00'"
+                + " where account_id = ?", account);
+        long bob = createAccount(newCustomerId());
+        long carol = createAccount(newCustomerId());
+        transfer(account, numberOf(bob), "30.25").andExpect(status().isOk());
+        transfer(account, numberOf(carol), "5.00").andExpect(status().isOk());
+        move(account, "withdraw", "10.00").andExpect(status().isOk());
+
+        searchTotal(account, Map.of("direction", List.of("IN")), 1);
+        searchTotal(account, Map.of("direction", List.of("OUT")), 3);
+        searchTotal(account, Map.of("type", List.of("TRANSFER_OUT")), 2);
+        searchTotal(account, Map.of("type", List.of("TRANSFER_OUT", "WITHDRAWAL")), 3);
+        searchTotal(account, Map.of("direction", List.of("OUT"), "minAmount", List.of("6"),
+                "maxAmount", List.of("30.25")), 2);
+        searchTotal(account, Map.of("from", List.of("2026-01-10"), "to", List.of("2026-01-10")), 1);
+        searchTotal(account, Map.of("from", List.of("2026-01-11")), 3);
+        // The last few digits are enough, and several numbers (a payee name matching two payees) can be asked for.
+        searchTotal(account, Map.of("accountNumber", List.of(numberOf(bob).substring(8))), 1);
+        searchTotal(account, Map.of("accountNumber", List.of(numberOf(bob), numberOf(carol))), 2);
+
+        mockMvc.perform(as(gateway.forUser(1L, "CUSTOMER", customer), get("/api/accounts/{id}/transactions", account))
+                        .param("accountNumber", numberOf(bob)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].amount").value(30.25))
+                .andExpect(jsonPath("$.content[0].counterpartyAccountNumber").value(numberOf(bob)));
+        mockMvc.perform(as(gateway.forUser(1L, "CUSTOMER", customer), get("/api/accounts/{id}/transactions", bob))
+                        .param("direction", "IN"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(asStaff(get("/api/accounts/{id}/transactions", Long.MAX_VALUE)).param("direction", "IN"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void aSearchThatCannotMatchAnythingSaysWhy() throws Exception {
+        long account = createAccount(newCustomerId());
+
+        for (Map<String, String> bad : List.of(
+                Map.of("from", "2026-02-01", "to", "2026-01-01"),
+                Map.of("from", "2999-01-01"),
+                Map.of("minAmount", "-1"),
+                Map.of("minAmount", "20", "maxAmount", "10"),
+                Map.of("accountNumber", "12ab"),
+                Map.of("accountNumber", "1234567890123"),
+                Map.of("type", "NOPE"),
+                Map.of("direction", "SIDEWAYS"),
+                Map.of("from", "yesterday"),
+                Map.of("direction", "IN", "sort", "nope"))) {
+            var request = asStaff(get("/api/accounts/{id}/transactions", account));
+            bad.forEach(request::param);
+            mockMvc.perform(request).andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
     void unknownSortPropertyOnADerivedQueryReturns400() throws Exception {
         long account = createAccount(newCustomerId());
 
@@ -874,6 +932,15 @@ class AccountApiIntegrationTest {
     private List<String> auditActions(long accountId) {
         return jdbc.queryForList("select action from audit_log where target_id = ? order by id desc", String.class,
                 String.valueOf(accountId));
+    }
+
+    private void searchTotal(long accountId, Map<String, List<String>> params, int expected) throws Exception {
+        var request = asStaff(get("/api/accounts/{id}/transactions", accountId));
+        params.forEach((name, values) -> request.param(name, values.toArray(String[]::new)));
+        mockMvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(expected))
+                .andExpect(jsonPath("$.content.length()").value(expected));
     }
 
     private long fundedAccount(String amount) throws Exception {

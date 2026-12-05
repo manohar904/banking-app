@@ -109,7 +109,7 @@ public class SignInCodeController {
         context.setAuthentication(AuthServiceAuthenticationProvider.signedIn(user));
         holder.setContext(context);
         contexts.saveContext(context, request, response);
-        devices.signedIn(request, user);
+        devices.signedIn(request, response, user);
         response.setStatus(HttpStatus.NO_CONTENT.value());
     }
 

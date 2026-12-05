@@ -3,6 +3,7 @@ package com.bank.auth;
 import com.bank.auth.dto.ConfirmPasswordResetRequest;
 import com.bank.auth.dto.CredentialsRequest;
 import com.bank.auth.dto.EmailRequest;
+import com.bank.auth.dto.SignInDeviceRequest;
 import com.bank.auth.dto.CodeCheckRequest;
 import com.bank.auth.dto.CodeSentResponse;
 import com.bank.auth.dto.VerifiedUserResponse;
@@ -40,6 +41,7 @@ public class InternalLoginController {
     private final MeterRegistry metrics;
     private final AppUserRepository users;
     private final SignInCodes codes;
+    private final KnownDevices knownDevices;
 
     /**
      * Checks a password for the gateway, which then holds the session. For someone with two-step
@@ -101,6 +103,18 @@ public class InternalLoginController {
         signInLimiter.clear(login.getEmail());
         metrics.counter("bank.signins", "outcome", "success").increment();
         return VerifiedUserResponse.of(login);
+    }
+
+    /**
+     * The gateway reports each finished sign-in here, with which browser it was. A browser the person
+     * has not signed in from before gets them an email and a notification; see KnownDevices.
+     */
+    @PostMapping("/users/{userId}/sign-ins")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void signedIn(@PathVariable long userId, @Valid @RequestBody SignInDeviceRequest request) {
+        if (knownDevices.signedIn(userId, request.device(), request.browser(), request.network())) {
+            metrics.counter("bank.signins.new-device").increment();
+        }
     }
 
     /** The same answer whether or not the email has an account. */

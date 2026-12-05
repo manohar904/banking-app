@@ -211,6 +211,22 @@ device ids are refused for anyone else. A device drops off the list when it sign
 ends after 30 minutes unused. Sessions from before this was added appear once they sign in again (the
 device asking is added straight away).
 
+### Sign-in from a new device
+
+When a customer signs in from a browser they haven't used before, they get an email ("New sign-in to
+your account from Chrome on Windows", with the kind of network) and the same message under the bell.
+It is sent even with transaction emails turned off, since it may be someone else in the account. Staff
+are not told.
+
+The gateway gives each browser a random id in a cookie, `BANK_DEVICE` (HTTP-only, kept for 400 days and
+renewed at each sign-in), and after each sign-in sends its SHA-256 hash to `auth-service`, which keeps
+the browsers each person has used in `known_devices` and publishes a `NEW_DEVICE_SIGNED_IN` event for a
+new one. The cookie signs nobody in. The first browser recorded for a person is not reported, so
+nobody hears about their own first sign-in; but browsers in use before this was added each count as
+new once, at their next sign-in, as do browsers whose cookies were cleared. Browsers unused for 400
+days are forgotten. If `auth-service` can't be asked, the sign-in still goes ahead (the gateway logs a
+warning) and no message is sent.
+
 ### Transaction emails
 
 Customers get an email for every deposit, withdrawal, transfer and loan payment, unless staff turn it off on the

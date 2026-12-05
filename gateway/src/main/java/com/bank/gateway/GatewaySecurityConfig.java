@@ -65,7 +65,7 @@ public class GatewaySecurityConfig {
                         .passwordParameter("password")
                         .successHandler((request, response, authentication) -> {
                             // The session already has its new id here, which is the one to remember.
-                            devices.signedIn(request, (SignedInUser) authentication.getPrincipal());
+                            devices.signedIn(request, response, (SignedInUser) authentication.getPrincipal());
                             response.setStatus(HttpStatus.NO_CONTENT.value());
                         })
                         .failureHandler((request, response, exception) -> {

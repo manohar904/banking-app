@@ -2487,6 +2487,27 @@ async function openNotifications() {
 
 $("notifications").onclick = openNotifications;
 
+/**
+ * The name in the top corner goes back to the start, as on most bank sites: for a customer the page
+ * with all their accounts, loans and cards; for staff the welcome screen. Signed out, the link just
+ * loads the page again. Ctrl-click and the like still open it in a new tab.
+ */
+$("home").onclick = async (event) => {
+  if (!state.user || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  window.scrollTo({ top: 0 });
+  if (isStaff()) {
+    state.findAccount = false;
+    state.audit = null;
+    state.help = null;
+    state.loanBoard = null;
+    closeCustomer();
+  } else {
+    // Fetched again, so balances are up to date.
+    await selectCustomer(state.user.customerId);
+  }
+};
+
 /* Signed-in devices: where this person is signed in, and signing the others out. */
 
 async function openDevicesDialog() {

@@ -492,6 +492,26 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aReplacedCardIsEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        // The shape account-service publishes.
+        transactionEmails.handle(cardEvent("CARD_REPLACED", "CUSTOMER", "\"customerId\":" + customer
+                + ",\"oldCardEnding\":\"4821\",\"cardEnding\":\"0937\",\"reason\":\"STOLEN\""));
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Your card ending 4821 was replaced by a new card ending 0937");
+            assertThat(message.getText()).contains("The card ending 4821 was reported stolen and can never be used again.")
+                    .contains("what you owe and your statements moved to it")
+                    .contains("If you did not ask for this, contact the bank through Help")
+                    .doesNotContain("bank staff");
+        });
+    }
+
+    @Test
     void freezingAllCardsIsOneMessageNotOnePerCard() throws Exception {
         long customer = createCustomer();
 

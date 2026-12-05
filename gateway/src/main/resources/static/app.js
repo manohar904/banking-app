@@ -1826,15 +1826,17 @@ async function fetchCards(customerId) {
 async function selectCard(id, page = 0) {
   const version = ++selectionVersion;
   try {
-    const [card, transactions, statements] = await Promise.all([
+    const [card, transactions, statements, replacements] = await Promise.all([
       api(`/api/cards/${id}`),
       api(`/api/cards/${id}/transactions?page=${page}&size=${CARD_PAGE_SIZE}`),
       api(`/api/cards/${id}/statements?size=12`).then((result) => result.content, () => []),
+      api(`/api/cards/${id}/replacements`).catch(() => []),
     ]);
     if (version !== selectionVersion) return;
     state.card = card;
     state.cardTransactions = transactions;
     state.cardStatements = statements;
+    state.cardReplacements = replacements;
     state.account = null;
     state.loan = null;
     state.cards = state.cards.map((existing) => (existing.id === card.id ? card : existing));
@@ -2230,6 +2232,7 @@ function cardPanel() {
         el("p", { class: "muted" }, cardStatusBadge(card))),
       el("div", { class: "button-row" },
         open ? el("button", { type: "button", onclick: () => toggleFreeze(card) }, card.status === "FROZEN" ? "Unfreeze" : "Freeze") : null,
+        open ? el("button", { type: "button", onclick: () => openReplaceCard(card) }, "Lost or stolen?") : null,
         isStaff() && open ? el("button", { type: "button", class: "danger", onclick: () => confirmCloseCard(card) }, "Close card") : null,
         el("button", { type: "button", onclick: closeCard }, "Close"))),
     el("div", { class: `credit-card${card.status === "ACTIVE" ? "" : " credit-card-off"}` },
@@ -2242,6 +2245,7 @@ function cardPanel() {
         el("span", {}, el("small", {}, "Available"), el("span", { class: "money" }, moneyFormat.format(card.available))))),
     card.status === "FROZEN"
       ? el("p", { class: "muted" }, "This card is frozen: purchases are refused until it is unfrozen. You can still pay it.") : null,
+    replacedNumbersLine(state.cardReplacements),
     el("dl", { class: "facts" },
       loanFact("Spending limit", el("span", { class: "money" }, moneyFormat.format(card.creditLimit))),
       loanFact("Owed", el("span", { class: "money" }, moneyFormat.format(card.owed))),
@@ -2283,6 +2287,31 @@ async function toggleFreeze(card) {
     state.detailError = error.message;
     renderDetail();
   }
+}
+
+const REPLACE_REASONS = { LOST: "lost", STOLEN: "stolen", DAMAGED: "damaged" };
+
+/** "Replaces the card ending 1234 (lost on 5 Dec 2026)." The numbers this card used to have, if any. */
+function replacedNumbersLine(replacements) {
+  if (!replacements?.length) return null;
+  const parts = replacements.map((replacement) =>
+    `${replacement.oldLastFour} (${REPLACE_REASONS[replacement.reason] ?? "replaced"} on ${dayFormat.format(new Date(replacement.replacedAt))})`);
+  return el("p", { class: "muted" },
+    `Replaces the card${parts.length === 1 ? "" : "s"} ending ${parts.join(", ")}. ${parts.length === 1 ? "That number" : "Those numbers"} can never be used again.`);
+}
+
+let replacingCard = null;
+
+function openReplaceCard(card) {
+  replacingCard = card;
+  const form = $("replace-card-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("replace-card-message").textContent =
+    `The card ending ${card.lastFour} will stop working straight away and for good, and a new card with a new number takes its place.`
+    + (card.status === "FROZEN" ? " The new card starts unfrozen." : "");
+  $("replace-card-dialog").showModal();
 }
 
 function confirmCloseCard(card) {
@@ -3081,6 +3110,19 @@ $("pay-request-form").onsubmit = (event) => {
     });
     toast(`Paid ${moneyFormat.format(payingRequest.amount)}.`);
     await refreshMoneyRequests({ withAccounts: true });
+  });
+};
+
+$("replace-card-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  submitDialog($("replace-card-dialog"), form, async () => {
+    const updated = await api(`/api/cards/${replacingCard.id}/replace`, {
+      method: "POST",
+      body: { reason: form.elements.reason.value },
+    });
+    toast(`Card ending ${replacingCard.lastFour} cancelled. Your new card ends in ${updated.lastFour}.`);
+    await refreshAfterCardChange(updated);
   });
 };
 

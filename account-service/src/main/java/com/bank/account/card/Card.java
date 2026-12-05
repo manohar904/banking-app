@@ -33,10 +33,11 @@ public class Card {
     private Long customerId;
 
     /** The only part of the number the bank keeps. */
-    @Column(nullable = false, updatable = false, length = 4)
+    /** Changes only when the card is replaced (see {@link #replace}). */
+    @Column(nullable = false, length = 4)
     private String lastFour;
 
-    @Column(nullable = false, updatable = false)
+    @Column(nullable = false)
     private LocalDate expiresOn;
 
     @Enumerated(EnumType.STRING)
@@ -123,6 +124,21 @@ public class Card {
 
     void unfreeze() {
         requireOpen();
+        status = CardStatus.ACTIVE;
+    }
+
+    /**
+     * A new number and expiry date for a card reported lost, stolen or damaged. Everything else stays: what
+     * is owed, the limit and the statements. The new card starts unfrozen, since the old number it may have
+     * been frozen for no longer works.
+     */
+    void replace(String newLastFour, LocalDate newExpiresOn) {
+        requireOpen();
+        if (newLastFour.equals(lastFour)) {
+            throw new IllegalArgumentException("A replacement needs a different number.");
+        }
+        lastFour = newLastFour;
+        expiresOn = newExpiresOn;
         status = CardStatus.ACTIVE;
     }
 

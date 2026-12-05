@@ -1,5 +1,4 @@
-    if (document.visibilityState !== "visible" || $("user-menu").hidden || isStaff()) return;
-    if (Date.now() - lastActivity > NOTIFICATION_IDLE_MS) return;"use strict";
+"use strict";
 
 const CUSTOMER_PAGE_SIZE = 20;
 const TRANSACTION_PAGE_SIZE = 10;

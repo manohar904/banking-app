@@ -1,6 +1,7 @@
 package com.bank.gateway;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.time.Duration;
 import java.time.Instant;
@@ -46,15 +47,20 @@ public class SignedInDevices {
     private final SessionRepository<? extends Session> sessions;
     private final JsonMapper json;
 
-    SignedInDevices(StringRedisTemplate redis, SessionRepository<? extends Session> sessions, JsonMapper json) {
+    private final NewDeviceCheck newDeviceCheck;
+
+    SignedInDevices(StringRedisTemplate redis, SessionRepository<? extends Session> sessions, JsonMapper json,
+            NewDeviceCheck newDeviceCheck) {
         this.redis = redis;
         this.sessions = sessions;
         this.json = json;
+        this.newDeviceCheck = newDeviceCheck;
     }
 
     /** Called once a session is signed in, after its id has changed for the sign-in. */
-    void signedIn(HttpServletRequest request, SignedInUser user) {
+    void signedIn(HttpServletRequest request, HttpServletResponse response, SignedInUser user) {
         register(request, user, Instant.now());
+        newDeviceCheck.signedIn(request, response, user);
     }
 
     private String register(HttpServletRequest request, SignedInUser user, Instant signedInAt) {

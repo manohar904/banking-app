@@ -56,10 +56,12 @@ public class TransactionEmails {
         if (message == null) {
             return;
         }
-        // A spending alert was asked for on purpose, so it is sent even with the other emails turned off.
-        boolean askedFor = message.type().equals("SPENDING_ALERT_PASSED");
+        // Sent even with the other emails turned off: a spending alert was asked for on purpose, and a
+        // sign-in from a new device may be someone else in the account.
+        boolean alwaysSent = message.type().equals("SPENDING_ALERT_PASSED")
+                || message.type().equals(TransactionMessages.NEW_DEVICE);
         customers.findById(message.customerId())
-                .filter(customer -> askedFor || customer.isTransactionEmailsEnabled())
+                .filter(customer -> alwaysSent || customer.isTransactionEmailsEnabled())
                 .ifPresent(customer -> queue(message, customer));
     }
 

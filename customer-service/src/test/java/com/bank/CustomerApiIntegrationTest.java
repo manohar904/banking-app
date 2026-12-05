@@ -453,6 +453,29 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aSignInFromANewDeviceIsEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle(newDeviceEvent(customer));
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("New sign-in to your account from Safari on iPhone");
+            assertThat(message.getText()).contains("Network: Tailscale")
+                    .contains("If this was you, there is nothing to do.")
+                    .contains("change your password now, then open Devices in the app");
+        });
+    }
+
+    private static String newDeviceEvent(long customer) {
+        // The shape auth-service publishes.
+        return "{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"NEW_DEVICE_SIGNED_IN\",\"data\":"
+                + "{\"customerId\":" + customer + ",\"browser\":\"Safari on iPhone\",\"network\":\"Tailscale\"}}";
+    }
+
+    @Test
     void aCardStatementEmailGivesTheMinimumPaymentAndOnlyComesWhenSomethingIsOwed() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);
@@ -570,6 +593,20 @@ class CustomerApiIntegrationTest {
                 .andExpect(jsonPath("$.latest[0].title").value("Deposit of 1,234.50 to your account ending 7265"))
                 .andExpect(jsonPath("$.latest[0].detail").value("New balance: 2,000.00"))
                 .andExpect(jsonPath("$.latest[0].read").value(false));
+    }
+
+    @Test
+    void aSignInFromANewDeviceShowsUnderTheBell() throws Exception {
+        long customer = createCustomer();
+
+        notifications.handle(newDeviceEvent(customer));
+
+        mockMvc.perform(asCustomer(customer, get("/api/notifications")))
+                .andExpect(jsonPath("$.unread").value(1))
+                .andExpect(jsonPath("$.latest[0].type").value("NEW_DEVICE_SIGNED_IN"))
+                .andExpect(jsonPath("$.latest[0].title").value("New sign-in to your account from Safari on iPhone"))
+                .andExpect(jsonPath("$.latest[0].detail").value(org.hamcrest.Matchers.startsWith(
+                        "Network: Tailscale\nIf this was you, there is nothing to do.")));
     }
 
     @Test

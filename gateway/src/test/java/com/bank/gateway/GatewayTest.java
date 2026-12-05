@@ -630,6 +630,74 @@ class GatewayTest {
         assertThat(JsonPath.<Boolean>read(body, "$[0].current")).isTrue();
     }
 
+    // Sign-in from a new device: the gateway names the browser to the auth service, which decides.
+
+    @Test
+    void eachSignInReportsTheBrowsersDeviceCookieAsAHashNeverTheCookieItself() throws Exception {
+        Browser laptop = new Browser(port, CHROME_ON_WINDOWS);
+        HttpResponse<String> signedIn = laptop.signIn();
+        assertThat(signedIn.statusCode()).isEqualTo(204);
+        String cookie = laptop.cookie(NewDeviceCheck.COOKIE);
+        assertThat(cookie).as("a device cookie is given").matches("[A-Za-z0-9_-]{43}");
+        assertThat(signedIn.headers().allValues("Set-Cookie")).anySatisfy(header -> assertThat(header)
+                .startsWith(NewDeviceCheck.COOKIE + "=").contains("HttpOnly", "SameSite=Strict", "Max-Age=34560000"));
+
+        assertThat(auth.signInReports).singleElement().satisfies(report -> assertThat(report)
+                .startsWith("/internal/users/7/sign-ins ")
+                .contains("\"device\":\"" + NewDeviceCheck.hash(cookie) + "\"")
+                .contains("\"browser\":\"Chrome on Windows\"", "\"network\":\"This computer\"")
+                .doesNotContain(cookie));
+
+        // The same browser again keeps its id; another browser has its own.
+        assertThat(laptop.signIn().statusCode()).isEqualTo(204);
+        assertThat(laptop.cookie(NewDeviceCheck.COOKIE)).isEqualTo(cookie);
+        Browser phone = device(SAFARI_ON_IPHONE);
+        assertThat(phone.cookie(NewDeviceCheck.COOKIE)).isNotEqualTo(cookie);
+        assertThat(auth.signInReports).hasSize(3);
+        assertThat(auth.signInReports.get(1)).contains(NewDeviceCheck.hash(cookie));
+        assertThat(auth.signInReports.get(2)).contains(NewDeviceCheck.hash(phone.cookie(NewDeviceCheck.COOKIE)))
+                .contains("Safari on iPhone");
+    }
+
+    @Test
+    void aTwoStepSignInIsReportedOnlyOnceTheCodeIsRight() throws Exception {
+        auth.twoStep.set(true);
+        Browser phone = new Browser(port, SAFARI_ON_IPHONE);
+        assertThat(phone.signIn().statusCode()).isEqualTo(202);
+        assertThat(auth.signInReports).as("the password alone is not a sign-in").isEmpty();
+
+        assertThat(phone.write("POST", "/api/auth/login/code", "{\"code\": \"123456\"}").statusCode()).isEqualTo(204);
+
+        assertThat(auth.signInReports).singleElement().satisfies(report -> assertThat(report)
+                .contains(NewDeviceCheck.hash(phone.cookie(NewDeviceCheck.COOKIE))).contains("Safari on iPhone"));
+    }
+
+    @Test
+    void aFailedNewDeviceCheckDoesNotStopTheSignIn(CapturedOutput output) throws Exception {
+        auth.signInReportStatus.set(500);
+
+        assertThat(browser.signIn().statusCode()).isEqualTo(204);
+        assertThat(browser.get("/api/auth/devices").statusCode()).isEqualTo(200);
+        assertThat(output.getOut()).contains("Could not check whether user 7 signed in from a new device");
+    }
+
+    @Test
+    void aMadeUpDeviceCookieIsReplacedWithARealOne() throws Exception {
+        browser.setCookie(NewDeviceCheck.COOKIE, "not-one-of-ours");
+
+        HttpResponse<String> signedIn = browser.signIn();
+        assertThat(signedIn.statusCode()).isEqualTo(204);
+
+        String given = signedIn.headers().allValues("Set-Cookie").stream()
+                .filter(header -> header.startsWith(NewDeviceCheck.COOKIE + "="))
+                .map(header -> header.substring(NewDeviceCheck.COOKIE.length() + 1, header.indexOf(';')))
+                .findFirst().orElseThrow();
+        assertThat(given).matches("[A-Za-z0-9_-]{43}");
+        assertThat(auth.signInReports).singleElement().satisfies(report -> assertThat(report)
+                .contains(NewDeviceCheck.hash(given))
+                .doesNotContain(NewDeviceCheck.hash("not-one-of-ours")));
+    }
+
     @Test
     void someoneElsesDeviceCannotBeSignedOut() throws Exception {
         forgetDevices();
@@ -711,6 +779,14 @@ class GatewayTest {
                     .map(java.net.HttpCookie::getValue)
                     .findFirst().orElse(null);
         }
+
+        /** As if this browser already had the cookie, from an earlier visit. */
+        void setCookie(String name, String value) {
+            java.net.HttpCookie cookie = new java.net.HttpCookie(name, value);
+            cookie.setPath("/");
+            cookie.setVersion(0);
+            cookies.getCookieStore().add(URI.create("http://127.0.0.1:" + port + "/"), cookie);
+        }
     }
 
     /** Stands in for a service: records what arrived and returns a canned answer. */
@@ -731,6 +807,9 @@ class GatewayTest {
         final AtomicReference<String> lastCodeBody = new AtomicReference<>();
         /** How long a password check takes, as when the code email is slow to send. */
         final AtomicInteger signInDelayMillis = new AtomicInteger();
+        /** Each finished sign-in the gateway reported, for the new-device check: path, then body. */
+        final List<String> signInReports = new java.util.concurrent.CopyOnWriteArrayList<>();
+        final AtomicInteger signInReportStatus = new AtomicInteger(204);
         private volatile int status = 200;
         private volatile String body = "{}";
         private final int port;
@@ -763,6 +842,8 @@ class GatewayTest {
             twoStep.set(false);
             lastCodeBody.set(null);
             signInDelayMillis.set(0);
+            signInReports.clear();
+            signInReportStatus.set(204);
             answer(200, "{}");
         }
 
@@ -814,6 +895,11 @@ class GatewayTest {
                 }
                 respond(exchange, right ? 200 : 401, right
                         ? "{\"userId\":7,\"email\":\"ada@example.com\",\"role\":\"CUSTOMER\",\"customerId\":42}" : "{}");
+                return;
+            }
+            if (exchange.getRequestURI().getPath().matches("/internal/users/\\d+/sign-ins")) {
+                signInReports.add(exchange.getRequestURI().getPath() + " " + requestBody);
+                respond(exchange, signInReportStatus.get(), "{}");
                 return;
             }
             if (exchange.getRequestURI().getPath().equals("/internal/sign-in-codes")) {

@@ -18,6 +18,9 @@ final class TransactionMessages {
     record Message(String eventId, String type, long customerId, String title, String detail) {
     }
 
+    /** Published by auth-service when someone signs in from a browser it has not seen them use. */
+    static final String NEW_DEVICE = "NEW_DEVICE_SIGNED_IN";
+
     /** Exact decimals: as a double, a large amount would show the wrong cents. */
     private static final JsonMapper JSON =
             JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
@@ -37,8 +40,11 @@ final class TransactionMessages {
     /** The message for this event, or null when it is not one a customer is told about. */
     static Message of(JsonNode event) {
         String type = event.path("type").asString("");
-        String headline = headline(type);
         JsonNode data = event.path("data");
+        if (type.equals(NEW_DEVICE)) {
+            return newDevice(event, data);
+        }
+        String headline = headline(type);
         if (headline == null || !data.has("customerId") || !data.has("accountEnding")
                 || !data.path("amount").isNumber()) {
             return null; // Events from before these fields existed have no one to tell.
@@ -49,6 +55,24 @@ final class TransactionMessages {
         String title = headline.formatted(money(data.path("amount")), data.path("accountEnding").asString());
         return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(), title,
                 afterwards(data));
+    }
+
+    /**
+     * A sign-in from a browser this person had not used before. Not about money, so it has its own
+     * wording. Only the kind of network is in the event, never the address.
+     */
+    private static Message newDevice(JsonNode event, JsonNode data) {
+        if (!data.has("customerId")) {
+            return null;
+        }
+        String browser = data.path("browser").asString("an unknown browser");
+        String network = data.path("network").asString("Unknown network");
+        return new Message(event.path("eventId").asString(), NEW_DEVICE, data.path("customerId").asLong(),
+                "New sign-in to your account from " + browser,
+                "Network: " + network + "\n"
+                        + "If this was you, there is nothing to do.\n"
+                        + "If it was not, change your password now, then open Devices in the app and sign that"
+                        + " device out.\n");
     }
 
     private static String headline(String eventType) {

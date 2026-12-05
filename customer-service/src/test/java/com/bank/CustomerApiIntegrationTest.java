@@ -514,6 +514,28 @@ class CustomerApiIntegrationTest {
                 + "\",\"data\":{" + data + "}}";
     }
 
+    @Test
+    void theCustomerAskedToPayIsEmailedAndADeclineShowsUnderTheAskersBell() throws Exception {
+        String email = uniqueEmail();
+        long asked = createCustomer(email);
+        long asker = createCustomer();
+
+        // The shapes account-service publishes. Names and notes stay out of events.
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"MONEY_REQUESTED\",\"data\":"
+                + "{\"customerId\":" + asked + ",\"requesterCustomerId\":" + asker + ",\"amount\":25.50}}");
+        transactionEmails.sendPending();
+        notifications.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"MONEY_REQUEST_DECLINED\",\"data\":"
+                + "{\"customerId\":" + asker + ",\"amount\":25.50}}");
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("You have been asked to pay 25.50");
+            assertThat(message.getText()).contains("Open the app to see who is asking, then pay or decline it.");
+        });
+        mockMvc.perform(asCustomer(asker, get("/api/notifications")))
+                .andExpect(jsonPath("$.latest[0].title").value("Your request for 25.50 was declined"))
+                .andExpect(jsonPath("$.latest[0].detail").value("No money was sent."));
+    }
+
     private static String newDeviceEvent(long customer) {
         // The shape auth-service publishes.
         return "{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"NEW_DEVICE_SIGNED_IN\",\"data\":"

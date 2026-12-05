@@ -422,6 +422,25 @@ Removing a payee doesn't change scheduled payments to that account. The API is `
 `account-service`: `GET` lists (`customerId=` for staff), `POST` saves (`customerId` in the body for staff),
 `DELETE /{id}` removes. The audit log names them `payee-<id>` and keeps the names out.
 
+### Money requests
+
+A customer can ask another customer for money with **Request money** under **Money requests**: the other
+person's account number (or a saved payee), the amount, which of their own accounts it goes into, and an
+optional note. The request goes to whoever owns that account. They see it on their page, with the
+asker's name and the note, and get a notification (and an email, if transaction emails are on). They
+can **Pay** it from any of their accounts, which is an ordinary transfer counting towards their daily
+limit, or **Decline** it, which the asker is told about. The asker sees each request's status and can
+cancel it while it is waiting. Unanswered requests expire after 30 days; answered ones stay in the lists
+for 60 days.
+
+The asker never sees the other person's name, only the account number they typed (or their own payee
+name for it), so typing account numbers can't be used to find out whose they are. Paying twice pays
+once, and with too little money nothing is paid and the request keeps waiting. A customer can have 20
+requests waiting at once. Staff can see a customer's requests but not act on them. The API is
+`/api/money-requests` in `account-service`: `GET` lists both sides (`customerId=` for staff); `POST`
+asks; `/{id}/pay`, `/{id}/decline` and `/{id}/cancel`. Events (`MONEY_REQUESTED` and so on) name them
+`request-<id>` and keep the note out.
+
 ### Help
 
 Everyone has a **Help** button. Customers see answers to common questions and can ask the bank their

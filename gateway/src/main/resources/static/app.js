@@ -29,6 +29,7 @@ function resetState() {
     help: null,
     loans: [],
     scheduled: [],
+    moneyRequests: { received: [], sent: [] },
     payees: [],
     loan: null,
     cards: [],
@@ -272,13 +273,14 @@ async function selectCustomer(id) {
   state.loanBoard = null;
   const version = ++selectionVersion;
   try {
-    const [customer, accounts, loans, cards, scheduled, payees] = await Promise.all([
+    const [customer, accounts, loans, cards, scheduled, payees, moneyRequests] = await Promise.all([
       api(`/api/customers/${id}`),
       fetchAllAccounts(id),
       fetchLoans(id),
       fetchCards(id),
       fetchScheduled(id),
       fetchPayees(id),
+      fetchMoneyRequests(id),
     ]);
     if (version !== selectionVersion) return;
     state.customer = customer;
@@ -287,6 +289,7 @@ async function selectCustomer(id) {
     state.cards = cards;
     state.scheduled = scheduled;
     state.payees = payees;
+    state.moneyRequests = moneyRequests;
     state.account = null;
     state.loan = null;
     state.card = null;
@@ -558,6 +561,7 @@ function customerPanel() {
       ? el("ul", { class: "account-list" }, ...accountItems)
       : el("p", { class: "empty" }, "This customer has no accounts yet."),
     ...cardsSection(),
+    ...moneyRequestsSection(),
     ...scheduledSection(),
     ...payeesSection(),
     ...loansSection());
@@ -1830,6 +1834,138 @@ async function refreshScheduled() {
   renderCustomers();
 }
 
+/* ---------- Money requests ---------- */
+
+async function fetchMoneyRequests(customerId) {
+  try {
+    return await api(`/api/money-requests?customerId=${customerId}`);
+  } catch {
+    // The rest of the customer's page still works without them.
+    return { received: [], sent: [] };
+  }
+}
+
+/** Paying one changes balances too. */
+async function refreshMoneyRequests({ withAccounts = false } = {}) {
+  const [requests, accounts] = await Promise.all([
+    fetchMoneyRequests(state.customer.id),
+    withAccounts ? fetchAllAccounts(state.customer.id) : Promise.resolve(state.accounts),
+  ]);
+  state.moneyRequests = requests;
+  state.accounts = accounts;
+  renderDetail();
+}
+
+const REQUEST_STATUS = {
+  REQUESTED: ["badge-security", "Waiting"],
+  PAID: ["badge-money", "Paid"],
+  DECLINED: ["badge-danger", "Declined"],
+  CANCELLED: ["badge-off", "Cancelled"],
+  EXPIRED: ["badge-off", "Expired"],
+};
+
+function requestStatusBadge(request) {
+  const [style, label] = REQUEST_STATUS[request.status] ?? ["badge-off", request.status];
+  return el("span", { class: `badge ${style}` }, label);
+}
+
+const requestDay = (instant) => dayFormat.format(new Date(instant));
+
+function moneyRequestsSection() {
+  const { received, sent } = state.moneyRequests;
+  const canAct = !isStaff();
+  const receivedRows = received.map((request) => el("tr", {},
+    el("td", {}, el("span", {}, request.requesterName ?? "Another customer"),
+      request.note ? el("small", { class: "muted block" }, request.note) : null),
+    el("td", { class: "right number" }, moneyFormat.format(request.amount)),
+    el("td", {}, requestStatusBadge(request),
+      el("small", { class: "muted block" }, request.status === "REQUESTED"
+        ? `Asked ${requestDay(request.createdAt)}, expires ${requestDay(request.expiresAt)}`
+        : `Asked ${requestDay(request.createdAt)}`)),
+    el("td", { class: "right" }, canAct && request.status === "REQUESTED"
+      ? el("div", { class: "button-row" },
+          el("button", { type: "button", class: "primary", onclick: () => openPayRequest(request) }, "Pay"),
+          el("button", { type: "button", onclick: () => confirmDeclineRequest(request) }, "Decline"))
+      : null)));
+  const sentRows = sent.map((request) => el("tr", {},
+    el("td", {}, payeeNameOf(request.askedAccountNumber)
+        ? el("span", {}, `${payeeNameOf(request.askedAccountNumber)} `, el("small", { class: "number muted" }, request.askedAccountNumber))
+        : el("span", {}, "Account ", el("span", { class: "number" }, request.askedAccountNumber)),
+      el("small", { class: "muted block" }, request.note ?? `Into ${request.toAccountNumber}`)),
+    el("td", { class: "right number" }, moneyFormat.format(request.amount)),
+    el("td", {}, requestStatusBadge(request),
+      el("small", { class: "muted block" }, `Asked ${requestDay(request.createdAt)}`)),
+    el("td", { class: "right" }, canAct && request.status === "REQUESTED"
+      ? el("button", { type: "button", onclick: () => confirmCancelRequest(request) }, "Cancel")
+      : null)));
+  const table = (first, rows) => el("div", { class: "table-wrap" }, el("table", {},
+    el("thead", {}, el("tr", {},
+      el("th", { scope: "col" }, first),
+      el("th", { scope: "col", class: "right" }, "Amount"),
+      el("th", { scope: "col" }, "Status"),
+      el("th", { scope: "col", class: "right" }, ""))),
+    el("tbody", {}, ...rows)));
+  return [
+    el("div", { class: "panel-head spaced-top" },
+      el("h3", {}, "Money requests"),
+      canAct && state.accounts.length ? el("button", { type: "button", onclick: openRequestDialog }, "Request money") : null),
+    receivedRows.length ? el("h4", { class: "subhead" }, "Asked of you") : null,
+    receivedRows.length ? table("From", receivedRows) : null,
+    sentRows.length ? el("h4", { class: "subhead" }, "You asked") : null,
+    sentRows.length ? table("Asked", sentRows) : null,
+    receivedRows.length || sentRows.length ? null
+      : el("p", { class: "empty" }, isStaff() ? "No money requests." : "No money requests. Ask another customer to pay you with Request money."),
+  ];
+}
+
+function openRequestDialog() {
+  const form = $("request-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.toAccountId.replaceChildren(...state.accounts.map((account) =>
+    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber}`)));
+  const picker = payeePicker(form.elements.fromAccountNumber);
+  $("request-payee").replaceChildren(...(picker ? [picker] : []));
+  $("request-dialog").showModal();
+}
+
+let payingRequest = null;
+
+function openPayRequest(request) {
+  payingRequest = request;
+  const form = $("pay-request-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.fromAccountId.replaceChildren(...state.accounts.map((account) =>
+    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
+  $("pay-request-message").textContent =
+    `Pay ${moneyFormat.format(request.amount)} to ${request.requesterName ?? "the customer who asked"}`
+    + `${request.note ? ` for “${request.note}”` : ""}? It is sent as a transfer and counts towards your daily transfer limit.`;
+  $("pay-request-dialog").showModal();
+}
+
+function confirmDeclineRequest(request) {
+  openConfirm("Decline this request?",
+    `${request.requesterName ?? "The customer who asked"} will be told you declined to pay ${moneyFormat.format(request.amount)}. No money is sent.`,
+    async () => {
+      await api(`/api/money-requests/${request.id}/decline`, { method: "POST" });
+      toast("Request declined.");
+      await refreshMoneyRequests();
+    }, "Decline");
+}
+
+function confirmCancelRequest(request) {
+  openConfirm("Cancel this request?",
+    `Your request for ${moneyFormat.format(request.amount)} will be withdrawn and can no longer be paid.`,
+    async () => {
+      await api(`/api/money-requests/${request.id}/cancel`, { method: "POST" });
+      toast("Request cancelled.");
+      await refreshMoneyRequests();
+    }, "Cancel request");
+}
+
 const ordinal = (day) => `${day}${[11, 12, 13].includes(day) ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[day % 10] ?? "th")}`;
 
 function scheduledSection() {
@@ -2756,6 +2892,38 @@ $("scheduled-form").onsubmit = (event) => {
     });
     toast("Monthly payment set up.");
     await refreshScheduled();
+  });
+};
+
+$("request-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  submitDialog($("request-dialog"), form, async () => {
+    await api("/api/money-requests", {
+      method: "POST",
+      // The amount is sent as a string, so no cents are lost on the way.
+      body: {
+        toAccountId: Number(form.elements.toAccountId.value),
+        fromAccountNumber: form.elements.fromAccountNumber.value.trim(),
+        amount: form.elements.amount.value.trim(),
+        note: form.elements.note.value.trim() || null,
+      },
+    });
+    toast("Request sent. They will see it in the app.");
+    await refreshMoneyRequests();
+  });
+};
+
+$("pay-request-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  submitDialog($("pay-request-dialog"), form, async () => {
+    await api(`/api/money-requests/${payingRequest.id}/pay`, {
+      method: "POST",
+      body: { fromAccountId: Number(form.elements.fromAccountId.value) },
+    });
+    toast(`Paid ${moneyFormat.format(payingRequest.amount)}.`);
+    await refreshMoneyRequests({ withAccounts: true });
   });
 };
 

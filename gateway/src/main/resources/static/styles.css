@@ -702,3 +702,6 @@ textarea { resize: vertical; min-height: 96px; }
 .device-list strong { display: block; }
 .device-list small { display: block; color: var(--muted); overflow-wrap: anywhere; }
 .device-list button { flex-shrink: 0; }
+
+/* A smaller heading inside a section, such as the two lists of money requests. */
+.subhead { margin: 14px 0 6px; font-size: 0.9rem; font-weight: 650; color: var(--muted); }

@@ -44,6 +44,9 @@ final class TransactionMessages {
         if (type.equals(NEW_DEVICE)) {
             return newDevice(event, data);
         }
+        if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
+            return moneyRequest(event, type, data);
+        }
         String headline = headline(type);
         if (headline == null || !data.has("customerId") || !data.has("accountEnding")
                 || !data.path("amount").isNumber()) {
@@ -73,6 +76,24 @@ final class TransactionMessages {
                         + "If this was you, there is nothing to do.\n"
                         + "If it was not, change your password now, then open Devices in the app and sign that"
                         + " device out.\n");
+    }
+
+    /**
+     * One customer asking another for money: the person asked is told, and the asker is told if it is
+     * declined. A paid request needs no message of its own: the transfer it makes already sends one.
+     * Names stay out of events, so the message sends the person to the app to see who is asking.
+     */
+    private static Message moneyRequest(JsonNode event, String type, JsonNode data) {
+        if (!data.has("customerId") || !data.path("amount").isNumber()) {
+            return null;
+        }
+        String amount = money(data.path("amount"));
+        boolean asked = type.equals("MONEY_REQUESTED");
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(),
+                asked ? "You have been asked to pay " + amount : "Your request for " + amount + " was declined",
+                asked ? "Open the app to see who is asking, then pay or decline it.\n"
+                        + "Requests you don't answer expire after 30 days.\n"
+                        : "No money was sent.\n");
     }
 
     private static String headline(String eventType) {

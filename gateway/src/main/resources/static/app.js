@@ -1693,6 +1693,42 @@ async function refreshAfterCardChange(card) {
   await selectCard(card.id);
 }
 
+/** After freezing from the list: the list changes, and the open card's page too if it is one of them. */
+async function refreshCardsInPlace() {
+  state.cards = await fetchCards(state.customer.id);
+  if (state.card && state.cards.some((card) => card.id === state.card.id)) {
+    await selectCard(state.card.id);
+  } else {
+    renderDetail();
+  }
+}
+
+async function freezeFromList(button, card) {
+  const action = card.status === "FROZEN" ? "unfreeze" : "freeze";
+  button.disabled = true;
+  try {
+    await api(`/api/cards/${card.id}/${action}`, { method: "POST" });
+    toast(action === "freeze" ? `Card ending ${card.lastFour} frozen. Purchases will be refused.` : `Card ending ${card.lastFour} unfrozen.`);
+    await refreshCardsInPlace();
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message, "error");
+  }
+}
+
+async function freezeAllCards(button) {
+  button.disabled = true;
+  try {
+    const query = isStaff() ? `?customerId=${state.customer.id}` : "";
+    await api(`/api/cards/freeze-all${query}`, { method: "POST" });
+    toast("All cards frozen. Purchases will be refused until you unfreeze them.");
+    await refreshCardsInPlace();
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message, "error");
+  }
+}
+
 function closeCard() {
   selectionVersion++;
   state.card = null;
@@ -1855,7 +1891,8 @@ function confirmCancelScheduled(payment) {
 }
 
 function cardsSection() {
-  const items = state.cards.map((card) => el("li", {},
+  const activeCount = state.cards.filter((card) => card.status === "ACTIVE").length;
+  const items = state.cards.map((card) => el("li", { class: "card-row" },
     el("button", {
       type: "button",
       class: "account-button account-card",
@@ -1868,11 +1905,21 @@ function cardsSection() {
     card.status === "ACTIVE"
       ? el("span", { class: "loan-owed" }, el("span", { class: "money" }, moneyFormat.format(card.owed)),
           el("small", { class: "muted" }, `owed of ${moneyFormat.format(card.creditLimit)}`))
-      : cardStatusBadge(card))));
+      : cardStatusBadge(card)),
+    // Right here as well as on the card's page, so a lost card takes one tap.
+    card.status === "CLOSED" ? null : el("button", {
+      type: "button",
+      class: card.status === "FROZEN" ? "card-freeze" : "card-freeze danger",
+      "aria-label": `${card.status === "FROZEN" ? "Unfreeze" : "Freeze"} card ending ${card.lastFour}`,
+      onclick: (event) => freezeFromList(event.currentTarget, card),
+    }, card.status === "FROZEN" ? "Unfreeze" : "Freeze")));
   return [
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Credit cards"),
-      isStaff() ? el("button", { type: "button", onclick: openCardDialog }, "Issue card") : null),
+      el("div", { class: "button-row" },
+        // With one card its own Freeze button does the same.
+        activeCount > 1 ? el("button", { type: "button", class: "danger", onclick: (event) => freezeAllCards(event.currentTarget) }, "Freeze all cards") : null,
+        isStaff() ? el("button", { type: "button", onclick: openCardDialog }, "Issue card") : null)),
     items.length
       ? el("ul", { class: "account-list" }, ...items)
       : el("p", { class: "empty" }, isStaff() ? "This customer has no credit cards." : "You have no credit cards."),

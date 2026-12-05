@@ -290,6 +290,60 @@ class CardsIntegrationTest {
                 .contains("\"creditLimit\":1000.00").contains("\"amount\":800.00").doesNotContain("Shop");
     }
 
+    @Test
+    void freezingAllCardsFreezesOnlyTheCustomersActiveOnesAndTellsThemOnce() throws Exception {
+        long customer = newCustomerId();
+        long first = idOf(issue(customer, "500.00").andReturn().getResponse().getContentAsString());
+        long second = idOf(issue(customer, "500.00").andReturn().getResponse().getContentAsString());
+        long alreadyFrozen = idOf(issue(customer, "500.00").andReturn().getResponse().getContentAsString());
+        mockMvc.perform(asCustomer(customer, post("/api/cards/{id}/freeze", alreadyFrozen))).andExpect(status().isOk());
+        long someoneElse = newCustomerId();
+        long theirs = idOf(issue(someoneElse, "500.00").andReturn().getResponse().getContentAsString());
+
+        mockMvc.perform(asCustomer(customer, post("/api/cards/freeze-all")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[*].status").value(org.hamcrest.Matchers.everyItem(
+                        org.hamcrest.Matchers.is("FROZEN"))));
+
+        mockMvc.perform(asStaff(get("/api/cards/{id}", theirs))).andExpect(jsonPath("$.status").value("ACTIVE"));
+        purchase(first, "1.00", "Shop").andExpect(status().isConflict());
+        String told = jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?", String.class,
+                "customer-" + customer);
+        assertThat(told).contains("\"ALL_CARDS_FROZEN\"").contains("\"cardEndings\":[\"" + lastFour(first) + "\",\""
+                + lastFour(second) + "\"]");
+        // Each card is in the audit log too, marked so the customer isn't told three times.
+        assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ? and payload like ? "
+                + "order by id desc limit 1", String.class, "card-" + second, "%CARD_FROZEN%"))
+                .contains("\"together\":true").contains("\"cardEnding\":\"" + lastFour(second) + "\"");
+
+        // Nothing left to freeze: nothing happens, and nobody is told again.
+        mockMvc.perform(asCustomer(customer, post("/api/cards/freeze-all"))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events where aggregate_id = ?", Integer.class,
+                "customer-" + customer)).isEqualTo(1);
+    }
+
+    @Test
+    void staffFreezeAllOfOneCustomersCardsAndMustSayWhose() throws Exception {
+        long customer = newCustomerId();
+        long card = idOf(issue(customer, "500.00").andReturn().getResponse().getContentAsString());
+
+        mockMvc.perform(asStaff(post("/api/cards/freeze-all"))).andExpect(status().isBadRequest());
+        mockMvc.perform(asStaff(post("/api/cards/freeze-all").param("customerId", String.valueOf(customer))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("FROZEN"));
+        assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ?", String.class,
+                "customer-" + customer)).contains("\"actorRole\":\"STAFF\"");
+        mockMvc.perform(asStaff(post("/api/cards/{id}/unfreeze", card))).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ? and payload like ? "
+                + "order by id desc limit 1", String.class, "card-" + card, "%CARD_UNFROZEN%"))
+                .contains("\"cardEnding\":\"" + lastFour(card) + "\"");
+    }
+
+    private String lastFour(long card) {
+        return jdbc.queryForObject("select last_four from cards where id = ?", String.class, card);
+    }
+
     private int warningsFor(long card) {
         return jdbc.queryForObject("select count(*) from outbox_events where aggregate_id = ? and payload like ?",
                 Integer.class, "card-" + card, "%\"CARD_LIMIT_NEARLY_REACHED\"%");

@@ -17,6 +17,14 @@ public interface CardRepository extends JpaRepository<Card, Long> {
 
     List<Card> findByCustomerIdOrderById(Long customerId);
 
+    /** A customer's active cards, locked like findForUpdate, for freezing them all at once. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select c from Card c
+            where c.customerId = :customerId and c.status = com.bank.account.card.CardStatus.ACTIVE
+            order by c.id""")
+    List<Card> findActiveForUpdate(Long customerId);
+
     long countByCustomerIdAndStatusNot(Long customerId, CardStatus status);
 
     @Query("""

@@ -293,6 +293,11 @@ body.customer-view .layout { grid-template-columns: minmax(0, 1fr); max-width: 8
 .account-loan .account-icon { background: var(--card-loan); }
 .account-card .account-icon { background: var(--card-credit); }
 
+/* A card in the list with its Freeze button beside it. */
+.card-row { display: flex; gap: 8px; align-items: stretch; }
+.card-row .account-button { flex: 1; min-width: 0; }
+.card-row .card-freeze { flex: none; border-radius: 14px; }
+
 .number, .money { font-variant-numeric: tabular-nums; }
 .money { font-weight: 650; overflow-wrap: anywhere; }
 

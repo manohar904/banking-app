@@ -290,7 +290,10 @@ owed and is refused if the card is frozen, closed or expired, or over the availa
 or staff **pay** the card from any of the customer's accounts, up to what is owed; the card and the
 account's balance change in one database transaction (the ledger entry is `CARD_PAYMENT`), and with too
 little money in the account nothing changes. Either side can **freeze** a card, which stops purchases but
-not payments, and unfreeze it. Staff can change the limit (never below what is owed) and close a card
+not payments, and unfreeze it: from the card's page, or with the **Freeze** button beside each card in the
+list. With two or more active cards, **Freeze all cards** freezes them in one go, for a lost wallet or
+phone. The customer gets an email and a notification each time a card is frozen or unfrozen (one for
+freezing them all), saying if bank staff did it; these are sent even with transaction emails turned off. Staff can change the limit (never below what is owed) and close a card
 once nothing is owed. A customer with an open card can't be deleted.
 
 On the first of each month every open or frozen card gets a **statement**: what is owed, a minimum
@@ -310,7 +313,7 @@ another crossing warn again. A purchase that would go over the limit is refused,
 Purchases, payments and statements with something owed send a transaction email. The API is `/api/cards`
 in `account-service`: `POST` issues (staff); `GET` lists a customer's cards (`customerId=` for staff);
 `/{id}`, `/{id}/transactions` and `/{id}/statements` read; `/{id}/purchases`, `/{id}/limit` and `/{id}/close` are for staff;
-`/{id}/payments`, `/{id}/freeze` and `/{id}/unfreeze` for both. The audit log and events name cards
+`/{id}/payments`, `/{id}/freeze`, `/{id}/unfreeze` and `POST /freeze-all` (`customerId=` for staff) for both. The audit log and events name cards
 `card-<id>`, and keep shop names out.
 
 ### Downloadable statements

@@ -296,6 +296,15 @@ phone. The customer gets an email and a notification each time a card is frozen 
 freezing them all), saying if bank staff did it; these are sent even with transaction emails turned off. Staff can change the limit (never below what is owed) and close a card
 once nothing is owed. A customer with an open card can't be deleted.
 
+A card that is lost, stolen or damaged is **replaced** from its page (**Lost or stolen?**), by the
+customer or staff. The card keeps its place but gets a new number and a new expiry date (four years on,
+as when issued): the old number never works again. What is owed, the limit, statements and activity all
+stay with it, so nothing has to be moved and no interest is lost or added. A frozen card comes back
+unfrozen, since the number it was frozen for is gone. The card's page lists the numbers it used to have
+and why they were replaced (table `card_replacements`). The customer gets an email and a notification
+(`CARD_REPLACED`), sent even with transaction emails turned off, telling them to contact the bank if
+they did not ask for it. A closed card can't be replaced.
+
 On the first of each month every open or frozen card gets a **statement**: what is owed, a minimum
 payment (5% of it, but at least 25.00, or all of it when less is owed) and a due date 21 days later.
 When the previous statement wasn't paid in full by the time the next is made, a month's interest
@@ -312,8 +321,8 @@ another crossing warn again. A purchase that would go over the limit is refused,
 
 Purchases, payments and statements with something owed send a transaction email. The API is `/api/cards`
 in `account-service`: `POST` issues (staff); `GET` lists a customer's cards (`customerId=` for staff);
-`/{id}`, `/{id}/transactions` and `/{id}/statements` read; `/{id}/purchases`, `/{id}/limit` and `/{id}/close` are for staff;
-`/{id}/payments`, `/{id}/freeze`, `/{id}/unfreeze` and `POST /freeze-all` (`customerId=` for staff) for both. The audit log and events name cards
+`/{id}`, `/{id}/transactions`, `/{id}/statements` and `/{id}/replacements` read; `/{id}/purchases`, `/{id}/limit` and `/{id}/close` are for staff;
+`/{id}/payments`, `/{id}/freeze`, `/{id}/unfreeze`, `/{id}/replace` (`{"reason": "LOST"|"STOLEN"|"DAMAGED"}`) and `POST /freeze-all` (`customerId=` for staff) for both. The audit log and events name cards
 `card-<id>`, and keep shop names out.
 
 ### Downloadable statements

@@ -38,7 +38,7 @@ class SecurityConfig {
                 // pay and freeze. CardService checks that a customer only touches their own cards.
                 .requestMatchers(HttpMethod.GET, "/api/cards", "/api/cards/**").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.POST, "/api/cards/*/payments", "/api/cards/*/freeze",
-                        "/api/cards/*/unfreeze", "/api/cards/freeze-all")
+                        "/api/cards/*/unfreeze", "/api/cards/freeze-all", "/api/cards/*/replace")
                 .hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/cards", "/api/cards/**").hasRole("STAFF")
                 // Scheduled payments: customers and staff both set up, list and cancel them.

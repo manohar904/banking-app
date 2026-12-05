@@ -72,6 +72,7 @@ public class CardService {
     private final BigDecimal warningPercent;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
+    private final CardReplacements replacements;
 
     /**
      * How statements are worked out. Interest is a yearly percentage, charged monthly; the minimum
@@ -84,7 +85,7 @@ public class CardService {
     CardService(CardRepository cards, CardTransactionRepository cardLedger, AccountRepository accounts,
             AccountTransactionRepository accountLedger, CustomerServiceClient customerService,
             RetiredCustomers retiredCustomers, DomainEvents events, CardStatementRepository statements,
-            SpendingAlerts spendingAlerts,
+            SpendingAlerts spendingAlerts, CardReplacements replacements,
             @Value("${bank.cards.max-limit}") BigDecimal maxLimit,
             @Value("${bank.cards.annual-interest-rate}") BigDecimal annualInterestRate,
             @Value("${bank.cards.minimum-payment-percent}") BigDecimal minimumPaymentPercent,
@@ -92,6 +93,7 @@ public class CardService {
             @Value("${bank.cards.payment-days}") int paymentDays,
             @Value("${bank.cards.limit-warning-percent}") BigDecimal warningPercent,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
+        this.replacements = replacements;
         this.warningPercent = warningPercent;
         this.statements = statements;
         this.terms = new StatementTerms(annualInterestRate, minimumPaymentPercent, minimumPayment, paymentDays);
@@ -119,8 +121,8 @@ public class CardService {
         if (cards.countByCustomerIdAndStatusNot(customerId, CardStatus.CLOSED) >= MAX_OPEN_PER_CUSTOMER) {
             throw new ConflictException("A customer can have at most " + MAX_OPEN_PER_CUSTOMER + " cards.");
         }
-        LocalDate expiresOn = YearMonth.now(clock).plusYears(YEARS_VALID).atEndOfMonth();
-        String lastFour = String.format(Locale.ROOT, "%04d", random.nextInt(10_000));
+        LocalDate expiresOn = newExpiryDate();
+        String lastFour = newLastFour(null);
         Card card = cards.saveAndFlush(new Card(customerId, lastFour, expiresOn,
                 creditLimit.setScale(2), clock.instant(), LocalDate.now(clock)));
         events.record("CARD_ISSUED", auditId(card), Map.of("customerId", customerId, "creditLimit",
@@ -234,6 +236,42 @@ public class CardService {
                     "cardEndings", endings));
         }
         return cards.findByCustomerIdOrderById(owner).stream().map(CardResponse::from).toList();
+    }
+
+    /**
+     * Gives a card reported lost, stolen or damaged a new number and expiry date: the old number never works
+     * again. What is owed, the limit, statements and activity all stay with the card. The customer is told,
+     * even with transaction emails off, in case they did not ask for it.
+     */
+    public CardResponse replace(Authentication caller, Long id, CardReplacements.Reason reason) {
+        Card card = findForUpdate(caller, id);
+        String oldLastFour = card.getLastFour();
+        card.replace(newLastFour(oldLastFour), newExpiryDate());
+        Card saved = cards.saveAndFlush(card);
+        replacements.record(saved.getId(), oldLastFour, saved.getLastFour(), reason, clock.instant());
+        events.record("CARD_REPLACED", auditId(saved), Map.of("customerId", saved.getCustomerId(),
+                "oldCardEnding", oldLastFour, "cardEnding", saved.getLastFour(), "reason", reason.name()));
+        return CardResponse.from(saved);
+    }
+
+    /** The numbers a card used to have, newest first. */
+    @Transactional(readOnly = true)
+    public List<CardDtos.ReplacementResponse> replacements(Authentication caller, Long id) {
+        find(caller, id);
+        return replacements.of(id).stream().map(CardDtos.ReplacementResponse::from).toList();
+    }
+
+    private LocalDate newExpiryDate() {
+        return YearMonth.now(clock).plusYears(YEARS_VALID).atEndOfMonth();
+    }
+
+    /** Four random digits, different from the number being replaced if there is one. */
+    private String newLastFour(String replacing) {
+        String lastFour;
+        do {
+            lastFour = String.format(Locale.ROOT, "%04d", random.nextInt(10_000));
+        } while (lastFour.equals(replacing));
+        return lastFour;
     }
 
     /** Staff only. */

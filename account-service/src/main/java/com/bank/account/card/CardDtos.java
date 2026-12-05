@@ -33,6 +33,19 @@ public final class CardDtos {
             @NotNull @DecimalMin("0.01") @Digits(integer = 17, fraction = 2) BigDecimal amount) {
     }
 
+    public record ReplaceCard(@NotNull CardReplacements.Reason reason) {
+    }
+
+    /** A number the card used to have, and the one that replaced it. */
+    public record ReplacementResponse(String oldLastFour, String newLastFour, CardReplacements.Reason reason,
+            Instant replacedAt) {
+
+        static ReplacementResponse from(CardReplacements.Replacement replacement) {
+            return new ReplacementResponse(replacement.oldLastFour(), replacement.newLastFour(),
+                    replacement.reason(), replacement.replacedAt());
+        }
+    }
+
     public record CardResponse(
             Long id,
             Long customerId,

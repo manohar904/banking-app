@@ -25,7 +25,7 @@ final class TransactionMessages {
     static final String NEW_DEVICE = "NEW_DEVICE_SIGNED_IN";
 
     /** Published by account-service when cards are frozen or unfrozen. Not about money, like NEW_DEVICE. */
-    static final Set<String> CARD_SECURITY = Set.of("CARD_FROZEN", "CARD_UNFROZEN", "ALL_CARDS_FROZEN");
+    static final Set<String> CARD_SECURITY = Set.of("CARD_FROZEN", "CARD_UNFROZEN", "ALL_CARDS_FROZEN", "CARD_REPLACED");
 
     /** Exact decimals: as a double, a large amount would show the wrong cents. */
     private static final JsonMapper JSON =
@@ -88,7 +88,7 @@ final class TransactionMessages {
     }
 
     /**
-     * A card frozen or unfrozen, one at a time or all together. Freezing all cards also publishes a
+     * A card frozen, unfrozen or replaced, one at a time or frozen all together. Freezing all cards also publishes a
      * CARD_FROZEN per card, marked "together", which says nothing: the customer hears once.
      */
     private static Message cardSecurity(JsonNode event, String type, JsonNode data) {
@@ -108,6 +108,22 @@ final class TransactionMessages {
             title = endings.size() == 1 ? "Your card ending " + endings.getFirst() + " was frozen"
                     : "All your cards were frozen (ending " + String.join(", ", endings) + ")";
             detail = "Purchases on them are refused until you unfreeze them. You can still pay them.\n";
+        } else if (type.equals("CARD_REPLACED")) {
+            if (!data.has("oldCardEnding") || !data.has("cardEnding")) {
+                return null;
+            }
+            String old = data.path("oldCardEnding").asString();
+            String why = switch (data.path("reason").asString("")) {
+                case "LOST" -> "reported lost";
+                case "STOLEN" -> "reported stolen";
+                case "DAMAGED" -> "reported damaged";
+                default -> "replaced";
+            };
+            title = "Your card ending " + old + " was replaced by a new card ending " + data.path("cardEnding").asString();
+            detail = "The card ending " + old + " was " + why + " and can never be used again.\n"
+                    + "Your new card has the same limit, and what you owe and your statements moved to it.\n"
+                    + "If you did not ask for this, contact the bank through Help straight away and change your"
+                    + " password.\n";
         } else if (data.has("cardEnding")) {
             String ending = data.path("cardEnding").asString();
             if (type.equals("CARD_FROZEN")) {

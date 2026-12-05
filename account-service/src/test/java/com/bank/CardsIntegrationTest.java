@@ -340,6 +340,80 @@ class CardsIntegrationTest {
                 .contains("\"cardEnding\":\"" + lastFour(card) + "\"");
     }
 
+    @Test
+    void aLostCardGetsANewNumberAndKeepsWhatIsOwedTheLimitAndStatements() throws Exception {
+        long customer = newCustomerId();
+        long card = idOf(issue(customer, "500.00").andReturn().getResponse().getContentAsString());
+        purchase(card, "120.00", "Shop").andExpect(status().isOk());
+        makeStatementDue(card, 0);
+        mockMvc.perform(asCustomer(customer, post("/api/cards/{id}/freeze", card))).andExpect(status().isOk());
+        String oldNumber = lastFour(card);
+        // A card issued four years ago this month, so a new expiry date shows.
+        jdbc.update("update cards set expires_on = ? where id = ?", LocalDate.now().plusMonths(1), card);
+
+        String body = replace(asCustomer(customer, post("/api/cards/{id}/replace", card)), "LOST")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(card))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.owed").value(120.00))
+                .andExpect(jsonPath("$.creditLimit").value(500.00))
+                .andReturn().getResponse().getContentAsString();
+        String newNumber = lastFour(card);
+        assertThat(newNumber).isNotEqualTo(oldNumber).matches("\\d{4}");
+        assertThat(LocalDate.parse(JsonPath.read(body, "$.expiresOn"))).isAfter(LocalDate.now().plusYears(3));
+        assertThat(statementsFor(card)).isEqualTo(1);
+        mockMvc.perform(asStaff(get("/api/cards/{id}/transactions", card)))
+                .andExpect(jsonPath("$.page.totalElements").value(1));
+
+        mockMvc.perform(asCustomer(customer, get("/api/cards/{id}/replacements", card)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].oldLastFour").value(oldNumber))
+                .andExpect(jsonPath("$[0].newLastFour").value(newNumber))
+                .andExpect(jsonPath("$[0].reason").value("LOST"));
+        assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ? and payload like ? "
+                + "order by id desc limit 1", String.class, "card-" + card, "%CARD_REPLACED%"))
+                .contains("\"oldCardEnding\":\"" + oldNumber + "\"")
+                .contains("\"cardEnding\":\"" + newNumber + "\"")
+                .contains("\"reason\":\"LOST\"");
+
+        // Staff can replace it again; the newest replacement is listed first.
+        replace(asStaff(post("/api/cards/{id}/replace", card)), "DAMAGED").andExpect(status().isOk());
+        mockMvc.perform(asStaff(get("/api/cards/{id}/replacements", card)))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].oldLastFour").value(newNumber))
+                .andExpect(jsonPath("$[0].reason").value("DAMAGED"));
+    }
+
+    @Test
+    void onlyTheOwnerOrStaffReplaceAnOpenCardAndMustSayWhy() throws Exception {
+        long customer = newCustomerId();
+        long card = idOf(issue(customer, "500.00").andReturn().getResponse().getContentAsString());
+
+        replace(asCustomer(newCustomerId(), post("/api/cards/{id}/replace", card)), "STOLEN")
+                .andExpect(status().isNotFound());
+        mockMvc.perform(asCustomer(newCustomerId(), get("/api/cards/{id}/replacements", card)))
+                .andExpect(status().isNotFound());
+        replace(asCustomer(customer, post("/api/cards/{id}/replace", card)), "BORED")
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(asCustomer(customer, post("/api/cards/{id}/replace", card))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        String unchanged = lastFour(card);
+
+        mockMvc.perform(asStaff(post("/api/cards/{id}/close", card))).andExpect(status().isOk());
+        replace(asCustomer(customer, post("/api/cards/{id}/replace", card)), "STOLEN")
+                .andExpect(status().isConflict());
+        assertThat(lastFour(card)).isEqualTo(unchanged);
+        mockMvc.perform(asStaff(get("/api/cards/{id}/replacements", card)))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    private ResultActions replace(MockHttpServletRequestBuilder request, String reason) throws Exception {
+        return mockMvc.perform(request.contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\": \"" + reason + "\"}"));
+    }
+
     private String lastFour(long card) {
         return jdbc.queryForObject("select last_four from cards where id = ?", String.class, card);
     }

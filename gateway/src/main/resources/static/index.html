@@ -205,6 +205,27 @@
     </form>
   </dialog>
 
+  <dialog id="replace-card-dialog">
+    <form id="replace-card-form" method="dialog" novalidate>
+      <h2>Replace this card</h2>
+      <p id="replace-card-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>What happened
+        <select name="reason">
+          <option value="LOST">It was lost</option>
+          <option value="STOLEN">It was stolen</option>
+          <option value="DAMAGED">It is damaged</option>
+        </select>
+        <span class="field-error" data-error-for="reason"></span>
+      </label>
+      <p class="muted">Your spending limit, what you owe, your statements and your activity all move to the new card.</p>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="danger" type="submit">Cancel it and get a new card</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="payee-dialog">
     <form id="payee-form" method="dialog" novalidate>
       <h2>Add a payee</h2>

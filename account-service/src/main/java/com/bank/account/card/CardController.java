@@ -104,6 +104,19 @@ public class CardController {
         return cards.unfreeze(caller, id);
     }
 
+    /** A new number and expiry date for a card reported lost, stolen or damaged. Customers and staff. */
+    @PostMapping("/{id}/replace")
+    public CardResponse replace(Authentication caller, @PathVariable Long id,
+            @Valid @RequestBody CardDtos.ReplaceCard request) {
+        return cards.replace(caller, id, request.reason());
+    }
+
+    /** The numbers the card used to have, newest first. */
+    @GetMapping("/{id}/replacements")
+    public List<CardDtos.ReplacementResponse> replacements(Authentication caller, @PathVariable Long id) {
+        return cards.replacements(caller, id);
+    }
+
     /** Staff only. */
     @PutMapping("/{id}/limit")
     public CardResponse changeLimit(@PathVariable Long id, @Valid @RequestBody NewLimit limit) {

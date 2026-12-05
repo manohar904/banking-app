@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -209,6 +210,32 @@ public class CardService {
         return save(card, "CARD_UNFROZEN");
     }
 
+    /**
+     * Freezes every active card the customer has, for when a wallet or phone is lost. Each card still
+     * gets its own CARD_FROZEN for the audit log, marked as one of several, and one ALL_CARDS_FROZEN
+     * tells the customer about them together. Cards already frozen or closed are left as they are.
+     * Returns all the customer's cards.
+     */
+    public List<CardResponse> freezeAll(Authentication caller, Long customerId) {
+        Long owner = Callers.isStaff(caller) ? customerId : Callers.customerIdOf(caller);
+        if (owner == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Say whose cards: customerId=.");
+        }
+        List<String> endings = new ArrayList<>();
+        for (Card card : cards.findActiveForUpdate(owner)) {
+            card.freeze();
+            Card saved = cards.saveAndFlush(card);
+            events.record("CARD_FROZEN", auditId(saved), Map.of("customerId", owner,
+                    "cardEnding", saved.getLastFour(), "together", true));
+            endings.add(saved.getLastFour());
+        }
+        if (!endings.isEmpty()) {
+            events.record("ALL_CARDS_FROZEN", "customer-" + owner, Map.of("customerId", owner,
+                    "cardEndings", endings));
+        }
+        return cards.findByCustomerIdOrderById(owner).stream().map(CardResponse::from).toList();
+    }
+
     /** Staff only. */
     public CardResponse changeLimit(Long id, BigDecimal creditLimit) {
         requireAllowedLimit(creditLimit);
@@ -360,9 +387,11 @@ public class CardService {
         return share.max(terms.minimumPayment()).min(balance).setScale(2, RoundingMode.HALF_UP);
     }
 
+    /** cardEnding lets the customer's email and notification say which card. */
     private CardResponse save(Card card, String event) {
         Card saved = cards.saveAndFlush(card);
-        events.record(event, auditId(saved), Map.of("customerId", saved.getCustomerId()));
+        events.record(event, auditId(saved), Map.of("customerId", saved.getCustomerId(),
+                "cardEnding", saved.getLastFour()));
         return CardResponse.from(saved);
     }
 

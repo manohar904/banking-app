@@ -470,6 +470,51 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void cardsBeingFrozenOrUnfrozenAreEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        // The shapes account-service publishes.
+        transactionEmails.handle(cardEvent("CARD_FROZEN", "CUSTOMER", "\"customerId\":" + customer + ",\"cardEnding\":\"4821\""));
+        transactionEmails.handle(cardEvent("CARD_UNFROZEN", "STAFF", "\"customerId\":" + customer + ",\"cardEnding\":\"4821\""));
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(SimpleMailMessage::getSubject).containsExactlyInAnyOrder(
+                "Your card ending 4821 was frozen", "Your card ending 4821 was unfrozen");
+        assertThat(emailsTo(email)).filteredOn(message -> message.getSubject().endsWith("unfrozen")).singleElement()
+                .satisfies(message -> assertThat(message.getText())
+                        .contains("freeze it again in the app straight away")
+                        .contains("This was done by bank staff."));
+        assertThat(emailsTo(email)).filteredOn(message -> message.getSubject().endsWith(" frozen")).singleElement()
+                .satisfies(message -> assertThat(message.getText()).contains("You can still pay it.")
+                        .doesNotContain("bank staff"));
+    }
+
+    @Test
+    void freezingAllCardsIsOneMessageNotOnePerCard() throws Exception {
+        long customer = createCustomer();
+
+        notifications.handle(cardEvent("CARD_FROZEN", "CUSTOMER",
+                "\"customerId\":" + customer + ",\"cardEnding\":\"1111\",\"together\":true"));
+        notifications.handle(cardEvent("CARD_FROZEN", "CUSTOMER",
+                "\"customerId\":" + customer + ",\"cardEnding\":\"2222\",\"together\":true"));
+        notifications.handle(cardEvent("ALL_CARDS_FROZEN", "CUSTOMER",
+                "\"customerId\":" + customer + ",\"cardEndings\":[\"1111\",\"2222\"]"));
+
+        mockMvc.perform(asCustomer(customer, get("/api/notifications")))
+                .andExpect(jsonPath("$.unread").value(1))
+                .andExpect(jsonPath("$.latest[0].title").value("All your cards were frozen (ending 1111, 2222)"))
+                .andExpect(jsonPath("$.latest[0].detail").value(
+                        "Purchases on them are refused until you unfreeze them. You can still pay them."));
+    }
+
+    private static String cardEvent(String type, String actorRole, String data) {
+        return "{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"" + type + "\",\"actorRole\":\"" + actorRole
+                + "\",\"data\":{" + data + "}}";
+    }
+
+    @Test
     void theCustomerAskedToPayIsEmailedAndADeclineShowsUnderTheAskersBell() throws Exception {
         String email = uniqueEmail();
         long asked = createCustomer(email);

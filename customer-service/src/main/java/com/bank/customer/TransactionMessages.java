@@ -2,7 +2,10 @@ package com.bank.customer;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
@@ -20,6 +23,9 @@ final class TransactionMessages {
 
     /** Published by auth-service when someone signs in from a browser it has not seen them use. */
     static final String NEW_DEVICE = "NEW_DEVICE_SIGNED_IN";
+
+    /** Published by account-service when cards are frozen or unfrozen. Not about money, like NEW_DEVICE. */
+    static final Set<String> CARD_SECURITY = Set.of("CARD_FROZEN", "CARD_UNFROZEN", "ALL_CARDS_FROZEN");
 
     /** Exact decimals: as a double, a large amount would show the wrong cents. */
     private static final JsonMapper JSON =
@@ -43,6 +49,9 @@ final class TransactionMessages {
         JsonNode data = event.path("data");
         if (type.equals(NEW_DEVICE)) {
             return newDevice(event, data);
+        }
+        if (CARD_SECURITY.contains(type)) {
+            return cardSecurity(event, type, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -76,6 +85,45 @@ final class TransactionMessages {
                         + "If this was you, there is nothing to do.\n"
                         + "If it was not, change your password now, then open Devices in the app and sign that"
                         + " device out.\n");
+    }
+
+    /**
+     * A card frozen or unfrozen, one at a time or all together. Freezing all cards also publishes a
+     * CARD_FROZEN per card, marked "together", which says nothing: the customer hears once.
+     */
+    private static Message cardSecurity(JsonNode event, String type, JsonNode data) {
+        if (!data.has("customerId") || data.path("together").asBoolean(false)) {
+            return null;
+        }
+        String byStaff = "STAFF".equals(event.path("actorRole").asString(""))
+                ? "This was done by bank staff.\n" : "";
+        String title;
+        String detail;
+        if (type.equals("ALL_CARDS_FROZEN")) {
+            List<String> endings = new ArrayList<>();
+            data.path("cardEndings").forEach(ending -> endings.add(ending.asString()));
+            if (endings.isEmpty()) {
+                return null;
+            }
+            title = endings.size() == 1 ? "Your card ending " + endings.getFirst() + " was frozen"
+                    : "All your cards were frozen (ending " + String.join(", ", endings) + ")";
+            detail = "Purchases on them are refused until you unfreeze them. You can still pay them.\n";
+        } else if (data.has("cardEnding")) {
+            String ending = data.path("cardEnding").asString();
+            if (type.equals("CARD_FROZEN")) {
+                title = "Your card ending " + ending + " was frozen";
+                detail = "Purchases on it are refused until it is unfrozen. You can still pay it.\n";
+            } else {
+                title = "Your card ending " + ending + " was unfrozen";
+                detail = "It can be used for purchases again.\n"
+                        + "If you did not unfreeze it, freeze it again in the app straight away and change your"
+                        + " password.\n";
+            }
+        } else {
+            return null; // From before events said which card.
+        }
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(), title,
+                detail + byStaff);
     }
 
     /**

@@ -93,6 +93,12 @@ public class CardController {
         return cards.freeze(caller, id);
     }
 
+    /** Every active card at once. A customer freezes their own; staff say whose with customerId=. */
+    @PostMapping("/freeze-all")
+    public List<CardResponse> freezeAll(Authentication caller, @RequestParam(required = false) Long customerId) {
+        return cards.freezeAll(caller, customerId);
+    }
+
     @PostMapping("/{id}/unfreeze")
     public CardResponse unfreeze(Authentication caller, @PathVariable Long id) {
         return cards.unfreeze(caller, id);

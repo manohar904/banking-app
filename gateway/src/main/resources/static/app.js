@@ -1128,8 +1128,10 @@ async function loadCategoryMonth(account, month) {
 function categorySection(account, data) {
   if (data === undefined) return null; // Could not be loaded; the rest of the page still works.
   const months = statementMonths(account.createdAt);
-  const picker = el("select", { class: "category-month", "aria-label": "Month", onchange: () => loadCategoryMonth(account, picker.value) },
+  const picker = el("select", { class: "category-month", "aria-label": "Month" },
     ...months.map((option) => el("option", { value: option.value, selected: option.value === data.month ? "" : null }, option.text)));
+  // A listener, not an onchange attribute: the page's content security policy blocks inline handlers.
+  picker.addEventListener("change", () => loadCategoryMonth(account, picker.value));
   const head = el("div", { class: "goal-head" }, el("h3", {}, "Spending by category"), picker);
   if (!data.categories.length) {
     return el("div", { class: "spaced-top" }, head,

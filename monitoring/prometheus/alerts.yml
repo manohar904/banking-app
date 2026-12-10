@@ -74,3 +74,18 @@ groups:
           severity: warning
         annotations:
           summary: "No encrypted backup copy has reached the off-computer folder (OneDrive) for {{ $value | humanizeDuration }}. See: docker compose logs backup"
+      # The restore drill opens a copy from off this computer and restores it into a scratch database.
+      - alert: BackupRestoreDrillFailed
+        expr: bank_backup_drill_last_run_success == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "The restore drill could not open or restore the newest backup copy off this computer. See: docker compose logs backup"
+      # Drills run every 30 days (BACKUP_DRILL_DAYS); this allows a few days' grace for the computer being off.
+      - alert: BackupRestoreDrillTooOld
+        expr: time() - bank_backup_drill_last_success_timestamp_seconds > 35 * 86400 and bank_backup_offsite_enabled == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "No restore drill has passed for {{ $value | humanizeDuration }}. Run one: docker compose exec backup sh /backup.sh drill"

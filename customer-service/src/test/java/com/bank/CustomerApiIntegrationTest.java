@@ -476,6 +476,24 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aFlaggedPaymentIsEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"PAYMENT_FLAGGED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":900.00,\"accountEnding\":\"2277\","
+                + "\"reasons\":[\"LARGE_AMOUNT\"]}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Was this you? A transfer of 900.00 from your account ending 2277");
+            assertThat(message.getText()).contains("If you made it, there is nothing to do.")
+                    .contains("tell us through Help").doesNotContain("LARGE_AMOUNT");
+        });
+    }
+
+    @Test
     void aSignInFromANewDeviceIsEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

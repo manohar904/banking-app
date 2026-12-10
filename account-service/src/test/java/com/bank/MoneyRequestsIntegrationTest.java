@@ -201,6 +201,88 @@ class MoneyRequestsIntegrationTest {
         assertThat(statusOf(request)).isEqualTo("EXPIRED");
     }
 
+    @Test
+    void splittingABillAsksEachPersonForAnEqualShareAndTheAskerTakesTheOddCents() throws Exception {
+        long linus = newCustomerId();
+        long linusAccount = createAccount(linus);
+
+        String json = split(ada, adaAccount, "100.00", true, numberOf(graceAccount), numberOf(linusAccount))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.yourShare").value(33.34))
+                .andExpect(jsonPath("$.requests.length()").value(2))
+                .andExpect(jsonPath("$.requests[0].amount").value(33.33))
+                .andExpect(jsonPath("$.requests[0].askedAccountNumber").value(numberOf(graceAccount)))
+                .andExpect(jsonPath("$.requests[0].note").value("Pizza"))
+                .andExpect(jsonPath("$.requests[1].amount").value(33.33))
+                .andExpect(jsonPath("$.requests[1].askedAccountNumber").value(numberOf(linusAccount)))
+                .andReturn().getResponse().getContentAsString();
+        String splitId = JsonPath.read(json, "$.splitId");
+        mockMvc.perform(asCustomer(ada, get("/api/money-requests")))
+                .andExpect(jsonPath("$.sent[0].splitId").value(splitId))
+                .andExpect(jsonPath("$.sent[1].splitId").value(splitId));
+        // Each person gets an ordinary request, and pays it like one.
+        long gracesRequest = ((Number) JsonPath.read(json, "$.requests[0].id")).longValue();
+        mockMvc.perform(asCustomer(grace, get("/api/money-requests")))
+                .andExpect(jsonPath("$.received[0].amount").value(33.33))
+                .andExpect(jsonPath("$.received[0].splitId").doesNotExist());
+        pay(grace, gracesRequest, graceAccount).andExpect(status().isOk());
+        assertThat(balance(adaAccount)).isEqualByComparingTo("33.33");
+        assertThat(jdbc.queryForObject("select count(*) from outbox_events where payload like ?", Integer.class,
+                "%BILL_SPLIT%" + ada + "%")).isEqualTo(1);
+    }
+
+    @Test
+    void leavingYourselfOutSplitsTheWholeBillBetweenTheOthers() throws Exception {
+        long linus = newCustomerId();
+        long linusAccount = createAccount(linus);
+
+        split(ada, adaAccount, "10.01", false, numberOf(graceAccount), numberOf(linusAccount))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.yourShare").value(0.00))
+                .andExpect(jsonPath("$.requests[0].amount").value(5.01))
+                .andExpect(jsonPath("$.requests[1].amount").value(5.00));
+    }
+
+    @Test
+    void aSplitIsAllOrNothing() throws Exception {
+        long before = jdbc.queryForObject("select count(*) from money_requests where requester_customer_id = ?",
+                Long.class, ada);
+        // Someone's number is wrong: nobody is asked.
+        split(ada, adaAccount, "30.00", true, numberOf(graceAccount), "000000000000").andExpect(status().isNotFound());
+        // The asker's own account, the same number twice, nobody named, a total too small to share.
+        long adaSecond = createAccount(ada);
+        split(ada, adaAccount, "30.00", true, numberOf(graceAccount), numberOf(adaSecond)).andExpect(status().isBadRequest());
+        split(ada, adaAccount, "30.00", true, numberOf(graceAccount), numberOf(graceAccount)).andExpect(status().isBadRequest());
+        split(ada, adaAccount, "30.00", true).andExpect(status().isBadRequest());
+        split(ada, adaAccount, "0.01", true, numberOf(graceAccount)).andExpect(status().isBadRequest());
+        // More requests than may wait at once.
+        for (int i = 0; i < 19; i++) {
+            ask(ada, adaAccount, numberOf(graceAccount), "1.00", null).andExpect(status().isCreated());
+        }
+        long linusAccount = createAccount(newCustomerId());
+        split(ada, adaAccount, "30.00", true, numberOf(graceAccount), numberOf(linusAccount))
+                .andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject("select count(*) from money_requests where requester_customer_id = ?",
+                Long.class, ada)).isEqualTo(before + 19);
+        // Only customers split bills, into their own accounts.
+        mockMvc.perform(asStaff(post("/api/money-requests/split")).contentType(MediaType.APPLICATION_JSON)
+                .content(splitBody(adaAccount, "30.00", true, numberOf(graceAccount)))).andExpect(status().isForbidden());
+        split(grace, adaAccount, "30.00", true, numberOf(linusAccount)).andExpect(status().isNotFound());
+    }
+
+    private ResultActions split(long customer, long intoAccount, String total, boolean includeMe, String... numbers)
+            throws Exception {
+        return mockMvc.perform(asCustomer(customer, post("/api/money-requests/split"))
+                .contentType(MediaType.APPLICATION_JSON).content(splitBody(intoAccount, total, includeMe, numbers)));
+    }
+
+    private static String splitBody(long intoAccount, String total, boolean includeMe, String... numbers) {
+        String list = java.util.Arrays.stream(numbers).map(n -> "\"" + n + "\"")
+                .collect(java.util.stream.Collectors.joining(", "));
+        return "{\"toAccountId\": %d, \"total\": %s, \"includeMe\": %s, \"accountNumbers\": [%s], \"note\": \"Pizza\"}"
+                .formatted(intoAccount, total, includeMe, list);
+    }
+
     private ResultActions ask(long customer, long intoAccount, String askedNumber, String amount, String note)
             throws Exception {
         return mockMvc.perform(asCustomer(customer, post("/api/money-requests")).contentType(MediaType.APPLICATION_JSON)

@@ -2289,7 +2289,10 @@ function moneyRequestsSection() {
     el("td", {}, payeeNameOf(request.askedAccountNumber)
         ? el("span", {}, `${payeeNameOf(request.askedAccountNumber)} `, el("small", { class: "number muted" }, request.askedAccountNumber))
         : el("span", {}, "Account ", el("span", { class: "number" }, request.askedAccountNumber)),
-      el("small", { class: "muted block" }, request.note ?? `Into ${request.toAccountNumber}`)),
+      el("small", { class: "muted block" },
+        request.splitId ? `Split bill · ${splitProgress(sent, request.splitId)}` : null,
+        request.splitId && request.note ? " · " : null,
+        request.note ?? (request.splitId ? null : `Into ${request.toAccountNumber}`))),
     el("td", { class: "right number" }, moneyFormat.format(request.amount)),
     el("td", {}, requestStatusBadge(request),
       el("small", { class: "muted block" }, `Asked ${requestDay(request.createdAt)}`)),
@@ -2306,7 +2309,11 @@ function moneyRequestsSection() {
   return [
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Money requests"),
-      canAct && state.accounts.length ? el("button", { type: "button", onclick: openRequestDialog }, "Request money") : null),
+      canAct && state.accounts.length
+        ? el("div", { class: "button-row" },
+            el("button", { type: "button", onclick: openSplitDialog }, "Split a bill"),
+            el("button", { type: "button", onclick: openRequestDialog }, "Request money"))
+        : null),
     receivedRows.length ? el("h4", { class: "subhead" }, "Asked of you") : null,
     receivedRows.length ? table("From", receivedRows) : null,
     sentRows.length ? el("h4", { class: "subhead" }, "You asked") : null,
@@ -2314,6 +2321,78 @@ function moneyRequestsSection() {
     receivedRows.length || sentRows.length ? null
       : el("p", { class: "empty" }, isStaff() ? "No money requests." : "No money requests. Ask another customer to pay you with Request money."),
   ];
+}
+
+/** "1 of 3 paid" for the requests of one bill split. */
+function splitProgress(sent, splitId) {
+  const parts = sent.filter((request) => request.splitId === splitId);
+  return `${parts.filter((request) => request.status === "PAID").length} of ${parts.length} paid`;
+}
+
+const MAX_SPLIT_PEOPLE = 10;
+
+function openSplitDialog() {
+  const form = $("split-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.toAccountId.replaceChildren(...state.accounts.map((account) =>
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
+  $("split-payees").replaceChildren(...state.payees.map((payee) =>
+    el("option", { value: payee.accountNumber }, payee.name)));
+  $("split-people").replaceChildren();
+  addSplitPerson();
+  addSplitPerson();
+  updateSplitPreview();
+  $("split-dialog").showModal();
+}
+
+function addSplitPerson() {
+  const list = $("split-people");
+  if (list.children.length >= MAX_SPLIT_PEOPLE) return;
+  const index = list.children.length + 1;
+  const input = el("input", {
+    name: "person", inputmode: "numeric", autocomplete: "off", maxlength: "12", placeholder: "12 digits",
+    list: "split-payees", "aria-label": `Person ${index}'s account number`,
+  });
+  input.addEventListener("input", updateSplitPreview);
+  const remove = el("button", { type: "button", "aria-label": `Remove person ${index}`, onclick: () => {
+    row.remove();
+    updateSplitPreview();
+  } }, "Remove");
+  const row = el("div", { class: "split-person" }, input, remove);
+  list.append(row);
+  $("split-add").disabled = list.children.length >= MAX_SPLIT_PEOPLE;
+}
+
+function splitNumbers() {
+  return [...$("split-people").querySelectorAll("input")].map((input) => input.value.replace(/[\s-]/g, "")).filter(Boolean);
+}
+
+/** Works out the shares the way the bank does: whole cents, odd cents on the asker or the first people. */
+function updateSplitPreview() {
+  const form = $("split-form");
+  $("split-add").disabled = $("split-people").children.length >= MAX_SPLIT_PEOPLE;
+  const cents = Math.round(Number(form.elements.total.value.trim().replace(/,/g, "")) * 100);
+  const others = splitNumbers().length;
+  const includeMe = form.elements.includeMe.checked;
+  const people = others + (includeMe ? 1 : 0);
+  const preview = $("split-preview");
+  if (!Number.isFinite(cents) || cents <= 0 || others === 0) {
+    preview.textContent = "Enter the total and at least one account number to see each share.";
+    return;
+  }
+  const base = Math.floor(cents / people);
+  const odd = cents - base * people;
+  if (base === 0) {
+    preview.textContent = "That total is too small to split between this many people.";
+    return;
+  }
+  const money = (value) => moneyFormat.format(value / 100);
+  preview.textContent = includeMe
+    ? `Each person is asked for ${money(base)}. Your own share is ${money(base + odd)}.`
+    : odd === 0 ? `Each person is asked for ${money(base)}.`
+      : `${odd} ${odd === 1 ? "person is" : "people are"} asked for ${money(base + 1)}, the rest for ${money(base)}.`;
 }
 
 function openRequestDialog() {
@@ -3317,6 +3396,35 @@ $("scheduled-form").onsubmit = (event) => {
     });
     toast("Monthly payment set up.");
     await refreshScheduled();
+  });
+};
+
+$("split-add").onclick = () => {
+  addSplitPerson();
+  updateSplitPreview();
+  $("split-people").lastElementChild?.querySelector("input")?.focus();
+};
+$("split-form").elements.total.addEventListener("input", updateSplitPreview);
+$("split-form").elements.includeMe.addEventListener("change", updateSplitPreview);
+
+$("split-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  submitDialog($("split-dialog"), form, async () => {
+    const result = await api("/api/money-requests/split", {
+      method: "POST",
+      // The total is sent as a string, so no cents are lost on the way.
+      body: {
+        toAccountId: Number(form.elements.toAccountId.value),
+        total: form.elements.total.value.trim().replace(/,/g, ""),
+        includeMe: form.elements.includeMe.checked,
+        accountNumbers: splitNumbers(),
+        note: form.elements.note.value.trim() || null,
+      },
+    });
+    const count = result.requests.length;
+    toast(`Bill split: ${count} ${count === 1 ? "request" : "requests"} sent.`);
+    await refreshMoneyRequests();
   });
 };
 

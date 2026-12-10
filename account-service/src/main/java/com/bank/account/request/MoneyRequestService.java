@@ -5,6 +5,8 @@ import com.bank.account.AccountRepository;
 import com.bank.account.CustomerServiceClient;
 import com.bank.account.CustomerTransfers;
 import com.bank.account.request.MoneyRequestDtos.NewRequest;
+import com.bank.account.request.MoneyRequestDtos.NewSplit;
+import com.bank.account.request.MoneyRequestDtos.SplitResult;
 import com.bank.account.request.MoneyRequestDtos.RequestView;
 import com.bank.account.request.MoneyRequestDtos.Requests;
 import com.bank.common.ConflictException;
@@ -12,13 +14,18 @@ import com.bank.common.ResourceNotFoundException;
 import com.bank.common.events.DomainEvents;
 import com.bank.common.security.Callers;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -70,36 +77,107 @@ public class MoneyRequestService {
     /** Customers only. */
     public RequestView create(Authentication caller, NewRequest request) {
         Long requester = Callers.customerIdOf(caller);
-        Account to = accounts.findById(request.toAccountId())
-                .filter(account -> account.getCustomerId().equals(requester))
-                .orElseThrow(() -> new ResourceNotFoundException("Account " + request.toAccountId() + " not found."));
-        Account asked = accounts.findByAccountNumber(request.fromAccountNumber())
-                .orElseThrow(() -> new ResourceNotFoundException("No account has the number "
-                        + request.fromAccountNumber() + ". Check it and try again."));
-        if (asked.getCustomerId().equals(requester)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "That is one of your own accounts. Move money between your accounts with a transfer.");
+        Account to = ownAccount(requester, request.toAccountId());
+        Account asked = askable(requester, request.fromAccountNumber());
+        requireRoomFor(requester, 1);
+        Long id = insert(requester, to, asked, request.amount(), noteOf(request.note()), null);
+        return sent(requester).stream().filter(view -> view.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    /**
+     * Splits a bill: one request to each person for an equal share, all or none. Shares are whole cents:
+     * when the total does not divide evenly, the asker's own share takes the odd cents, or, when they
+     * left themselves out, the first people named pay a cent more. Customers only.
+     */
+    public SplitResult split(Authentication caller, NewSplit split) {
+        Long requester = Callers.customerIdOf(caller);
+        Account to = ownAccount(requester, split.toAccountId());
+        if (new HashSet<>(split.accountNumbers()).size() < split.accountNumbers().size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An account number is there twice.");
         }
+        List<Account> asked = split.accountNumbers().stream().map(number -> askable(requester, number)).toList();
+        List<BigDecimal> shares = shares(split.total(), asked.size(), split.includeMe());
+        requireRoomFor(requester, asked.size());
+        UUID splitId = UUID.randomUUID();
+        String note = noteOf(split.note());
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < asked.size(); i++) {
+            ids.add(insert(requester, to, asked.get(i), shares.get(i), note, splitId));
+        }
+        events.record("BILL_SPLIT", "split-" + splitId, Map.of("customerId", requester, "total", split.total(),
+                "people", asked.size(), "includesRequester", split.includeMe()));
+        BigDecimal yourShare = shares.get(shares.size() - 1);
+        List<RequestView> views = sent(requester).stream().filter(view -> ids.contains(view.id()))
+                .sorted(Comparator.comparing(RequestView::id)).toList();
+        return new SplitResult(splitId, yourShare, views);
+    }
+
+    /**
+     * Each person's share, in the order they were named, then the asker's own (zero when left out).
+     * Package-private so the sums can be tested on their own.
+     */
+    static List<BigDecimal> shares(BigDecimal total, int others, boolean includeMe) {
+        int people = others + (includeMe ? 1 : 0);
+        BigDecimal base = total.divide(BigDecimal.valueOf(people), 2, RoundingMode.DOWN);
+        if (base.signum() == 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "The total is too small to split between " + people + " people.");
+        }
+        int oddCents = total.subtract(base.multiply(BigDecimal.valueOf(people))).movePointRight(2).intValueExact();
+        List<BigDecimal> shares = new ArrayList<>();
+        for (int i = 0; i < others; i++) {
+            shares.add(!includeMe && i < oddCents ? base.add(new BigDecimal("0.01")) : base);
+        }
+        shares.add(includeMe ? base.add(BigDecimal.valueOf(oddCents, 2)) : BigDecimal.ZERO.setScale(2));
+        return shares;
+    }
+
+    private Account ownAccount(Long requester, Long accountId) {
+        return accounts.findById(accountId)
+                .filter(account -> account.getCustomerId().equals(requester))
+                .orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found."));
+    }
+
+    /** The account asked to pay: anyone's but the asker's own. */
+    private Account askable(Long requester, String accountNumber) {
+        Account asked = accounts.findByAccountNumber(accountNumber)
+                .orElseThrow(() -> new ResourceNotFoundException("No account has the number "
+                        + accountNumber + ". Check it and try again."));
+        if (asked.getCustomerId().equals(requester)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "That is one of your own accounts ("
+                    + accountNumber + "). Move money between your accounts with a transfer.");
+        }
+        return asked;
+    }
+
+    private void requireRoomFor(Long requester, int more) {
         Integer open = jdbc.queryForObject("""
                 select count(*) from money_requests
                 where requester_customer_id = ? and status = 'REQUESTED' and expires_at > now()
                 """, Integer.class, requester);
-        if (open != null && open >= MAX_OPEN) {
-            throw new ConflictException("You can have at most " + MAX_OPEN
-                    + " requests waiting for an answer. Cancel one or wait for an answer first.");
+        if (open != null && open + more > MAX_OPEN) {
+            throw new ConflictException("You can have at most " + MAX_OPEN + " requests waiting for an answer"
+                    + (open < MAX_OPEN ? ", and you have " + open + " already" : "")
+                    + ". Cancel one or wait for an answer first.");
         }
-        String note = request.note() == null || request.note().isBlank() ? null : request.note().strip();
+    }
+
+    private static String noteOf(String note) {
+        return note == null || note.isBlank() ? null : note.strip();
+    }
+
+    private Long insert(Long requester, Account to, Account asked, BigDecimal amount, String note, UUID splitId) {
         Instant now = clock.instant();
         Long id = jdbc.queryForObject("""
                 insert into money_requests (requester_customer_id, to_account_id, payer_customer_id,
-                    payer_account_number, amount, note, created_at, expires_at)
-                values (?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    payer_account_number, amount, note, created_at, expires_at, split_id)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                 """, Long.class, requester, to.getId(), asked.getCustomerId(), asked.getAccountNumber(),
-                request.amount(), note, Timestamp.from(now), Timestamp.from(now.plus(EXPIRES_AFTER)));
+                amount, note, Timestamp.from(now), Timestamp.from(now.plus(EXPIRES_AFTER)), splitId);
         // customerId is who is told: the person asked.
         events.record("MONEY_REQUESTED", auditId(id), Map.of("customerId", asked.getCustomerId(),
-                "requesterCustomerId", requester, "amount", request.amount()));
-        return sent(requester).stream().filter(view -> view.id().equals(id)).findFirst().orElseThrow();
+                "requesterCustomerId", requester, "amount", amount));
+        return id;
     }
 
     /** A customer gets their own; staff say whose. */
@@ -206,13 +284,14 @@ public class MoneyRequestService {
     private List<RequestView> sent(Long requester) {
         return jdbc.query("""
                 select r.id, r.amount, r.note, %s, r.created_at, r.expires_at, r.answered_at,
-                       a.account_number, r.payer_account_number
+                       a.account_number, r.payer_account_number, r.split_id
                 from money_requests r join accounts a on a.id = r.to_account_id
                 where r.requester_customer_id = ? and %s
                 order by (%s = 'REQUESTED') desc, r.id desc limit ?
                 """.formatted(STATUS, SHOWN, STATUS), (row, number) -> new RequestView(row.getLong(1),
                         row.getBigDecimal(2), row.getString(3), row.getString(4).strip(), instant(row, 5),
-                        instant(row, 6), instant(row, 7), row.getString(8), row.getString(9), null),
+                        instant(row, 6), instant(row, 7), row.getString(8), row.getString(9), null,
+                        row.getObject(10, UUID.class)),
                 requester, SHOWN_AT_MOST);
     }
 
@@ -229,7 +308,7 @@ public class MoneyRequestService {
                             id -> customerService.nameOf(id).orElse(null));
                     return new RequestView(row.getLong(1), row.getBigDecimal(2), row.getString(3),
                             row.getString(4).strip(), instant(row, 5), instant(row, 6), instant(row, 7), null,
-                            null, name);
+                            null, name, null);
                 }, payer, SHOWN_AT_MOST);
     }
 

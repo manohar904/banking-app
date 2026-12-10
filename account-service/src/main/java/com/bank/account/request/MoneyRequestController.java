@@ -1,6 +1,8 @@
 package com.bank.account.request;
 
 import com.bank.account.request.MoneyRequestDtos.NewRequest;
+import com.bank.account.request.MoneyRequestDtos.NewSplit;
+import com.bank.account.request.MoneyRequestDtos.SplitResult;
 import com.bank.account.request.MoneyRequestDtos.Payment;
 import com.bank.account.request.MoneyRequestDtos.RequestView;
 import com.bank.account.request.MoneyRequestDtos.Requests;
@@ -37,6 +39,13 @@ public class MoneyRequestController {
     public ResponseEntity<RequestView> create(Authentication caller, @Valid @RequestBody NewRequest request) {
         RequestView created = requests.create(caller, request);
         return ResponseEntity.created(URI.create("/api/money-requests/" + created.id())).body(created);
+    }
+
+    /** One request to each person sharing a bill, for an equal share. */
+    @PostMapping("/split")
+    @ResponseStatus(HttpStatus.CREATED)
+    public SplitResult split(Authentication caller, @Valid @RequestBody NewSplit split) {
+        return requests.split(caller, split);
     }
 
     @PostMapping("/{id}/pay")

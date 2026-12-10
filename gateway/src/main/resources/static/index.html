@@ -189,6 +189,39 @@
     </form>
   </dialog>
 
+  <dialog id="split-dialog">
+    <form id="split-form" method="dialog" novalidate>
+      <h2>Split a bill</h2>
+      <p class="muted">Share a bill equally. Each person gets a money request for their share, with your name and note, and can pay or decline it. Shares are in whole cents.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Pay into
+        <select name="toAccountId"></select>
+        <span class="field-error" data-error-for="toAccountId"></span>
+      </label>
+      <label>Total of the bill
+        <input name="total" inputmode="decimal" autocomplete="off" placeholder="0.00" required>
+        <span class="field-error" data-error-for="total"></span>
+      </label>
+      <label class="checkbox-row"><input type="checkbox" name="includeMe" checked> Include my own share</label>
+      <fieldset class="split-fieldset">
+        <legend>Who shares it <small class="muted">(their account numbers, up to 10)</small></legend>
+        <datalist id="split-payees"></datalist>
+        <div id="split-people"></div>
+        <button type="button" id="split-add">Add a person</button>
+        <span class="field-error" data-error-for="accountNumbers"></span>
+      </fieldset>
+      <p id="split-preview" class="muted" role="status"></p>
+      <label>What it's for (optional)
+        <input name="note" maxlength="100" autocomplete="off" placeholder="For example, pizza on Friday">
+        <span class="field-error" data-error-for="note"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Send requests</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="pay-request-dialog">
     <form id="pay-request-form" method="dialog" novalidate>
       <h2>Pay a request</h2>

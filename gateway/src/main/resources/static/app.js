@@ -326,7 +326,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, categories] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -334,12 +334,14 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/summary?months=12`).catch(() => null),
       api(`/api/accounts/${id}/goal`).catch(() => undefined),
       api(`/api/accounts/${id}/spending-alert`).catch(() => undefined),
+      api(`/api/accounts/${id}/round-up`).catch(() => undefined),
       api(`/api/accounts/${id}/categories`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
     state.goal = goal; // null: no goal; undefined: it could not be loaded
     state.spendingAlert = spendingAlert; // the same
+    state.roundUp = roundUp; // the same
     state.categories = categories; // undefined: could not be loaded
     state.categoriesMonth = null; // this month
     state.loan = null;
@@ -661,6 +663,8 @@ function entryLabel(entry) {
   if (entry.type === "LOAN_PAYOUT") return "Loan paid in";
   if (entry.type === "LOAN_REPAYMENT") return "Loan repayment";
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
+  if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
   return titleCase(entry.type);
 }
 
@@ -830,6 +834,60 @@ function confirmRemoveSpendingAlert(account) {
     }, "Remove");
 }
 
+/* ---------- Round-ups ---------- */
+
+/** What the account's round-ups have saved, or an offer to turn them on when there is a savings account. */
+function roundUpSection(account, roundUp) {
+  if (roundUp === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const savings = state.accounts.filter((other) => other.type === "SAVINGS");
+  if (roundUp === null) {
+    if (!savings.length) return null; // Nowhere to put them yet.
+    return el("div", { class: "goal goal-empty" },
+      el("p", { class: "muted" }, "Round each payment up to the next 1, 5 or 10 and save the change automatically."),
+      el("button", { type: "button", onclick: () => openRoundUpDialog(account, null) }, "Turn on round-ups"));
+  }
+  const target = state.accounts.find((other) => other.id === roundUp.savingsAccountId);
+  const targetText = target ? `${accountName(target)} ${target.accountNumber}` : roundUp.savingsAccountNumber;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Round-ups"),
+      el("div", { class: "button-row" },
+        el("button", { type: "button", onclick: () => openRoundUpDialog(account, roundUp) }, "Change"),
+        el("button", { type: "button", onclick: () => confirmRemoveRoundUp(account) }, "Turn off"))),
+    el("p", { class: "goal-amounts" },
+      el("span", { class: "money" }, moneyFormat.format(roundUp.savedThisMonth)),
+      ` saved this month · ${moneyFormat.format(roundUp.savedInTotal)} in total`),
+    el("p", { class: "muted" },
+      `Each payment out is rounded up to the next ${moneyFormat.format(roundUp.roundTo)} and the change goes to ${targetText}. `
+      + "If there isn't enough money for the change, the payment still goes through without it."));
+}
+
+let roundUpAccount = null;
+
+function openRoundUpDialog(account, roundUp) {
+  roundUpAccount = account;
+  const form = $("round-up-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.savingsAccountId.replaceChildren(...state.accounts.filter((other) => other.type === "SAVINGS")
+    .map((other) => el("option", { value: other.id, selected: other.id === roundUp?.savingsAccountId ? "" : null },
+      `${accountName(other)} ${other.accountNumber}`)));
+  if (roundUp) form.elements.roundTo.value = String(Number(roundUp.roundTo));
+  $("round-up-title").textContent = roundUp ? "Change round-ups" : "Turn on round-ups";
+  $("round-up-dialog").showModal();
+}
+
+function confirmRemoveRoundUp(account) {
+  openConfirm("Turn off round-ups?",
+    "Payments won't be rounded up any more. What has been saved stays in your savings account.",
+    async () => {
+      await api(`/api/accounts/${account.id}/round-up`, { method: "DELETE" });
+      toast("Round-ups turned off.");
+      await selectAccount(account.id);
+    }, "Turn off");
+}
+
 /** Customers have a daily limit on the transfers they send themselves; staff transfers have none. */
 function allowanceText({ dailyLimit, remainingToday }) {
   const remaining = moneyFormat.format(remainingToday);
@@ -892,7 +950,7 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
@@ -937,6 +995,7 @@ function accountPanel() {
     spendingSummary(state.summary),
     categorySection(account, state.categories),
     spendingAlertSection(account, state.spendingAlert),
+    account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
     transactionSearchForm(account),
@@ -967,6 +1026,7 @@ const SEARCH_KINDS = [
   ["CARD_PAYMENT", "Credit card payments", [["type", "CARD_PAYMENT"]]],
   ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
+  ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
 ];
 
 /**
@@ -3319,6 +3379,20 @@ $("payee-form").onsubmit = (event) => {
     });
     toast("Payee saved.");
     await refreshPayees();
+  });
+};
+
+$("round-up-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = roundUpAccount;
+  submitDialog($("round-up-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/round-up`, {
+      method: "PUT",
+      body: { savingsAccountId: Number(form.elements.savingsAccountId.value), roundTo: Number(form.elements.roundTo.value) },
+    });
+    toast("Round-ups saved.");
+    await selectAccount(account.id);
   });
 };
 

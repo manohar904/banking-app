@@ -10,6 +10,7 @@ import com.bank.account.RetiredCustomers;
 import com.bank.account.card.CardDtos.CardResponse;
 import com.bank.account.card.CardDtos.CardStatementResponse;
 import com.bank.account.card.CardDtos.CardTransactionResponse;
+import com.bank.account.roundup.RoundUps;
 import com.bank.account.spending.SpendingAlerts;
 import com.bank.account.statement.StatementPdf;
 import com.bank.account.statement.StatementPdf.Column;
@@ -65,6 +66,7 @@ public class CardService {
     private final RetiredCustomers retiredCustomers;
     private final DomainEvents events;
     private final SpendingAlerts spendingAlerts;
+    private final RoundUps roundUps;
     private final BigDecimal maxLimit;
     private final CardStatementRepository statements;
     private final StatementTerms terms;
@@ -85,7 +87,7 @@ public class CardService {
     CardService(CardRepository cards, CardTransactionRepository cardLedger, AccountRepository accounts,
             AccountTransactionRepository accountLedger, CustomerServiceClient customerService,
             RetiredCustomers retiredCustomers, DomainEvents events, CardStatementRepository statements,
-            SpendingAlerts spendingAlerts, CardReplacements replacements,
+            SpendingAlerts spendingAlerts, RoundUps roundUps, CardReplacements replacements,
             @Value("${bank.cards.max-limit}") BigDecimal maxLimit,
             @Value("${bank.cards.annual-interest-rate}") BigDecimal annualInterestRate,
             @Value("${bank.cards.minimum-payment-percent}") BigDecimal minimumPaymentPercent,
@@ -105,6 +107,7 @@ public class CardService {
         this.retiredCustomers = retiredCustomers;
         this.events = events;
         this.spendingAlerts = spendingAlerts;
+        this.roundUps = roundUps;
         this.maxLimit = maxLimit;
         this.clock = Clock.system(timeZone);
     }
@@ -197,6 +200,7 @@ public class CardService {
                 "balanceAfter", savedAccount.getBalance(), "cardId", saved.getId(),
                 "customerId", saved.getCustomerId(), "accountEnding", number.substring(number.length() - 4)));
         spendingAlerts.moneyWentOut(savedAccount);
+        roundUps.moneyWentOut(savedAccount, amount, null);
         return CardResponse.from(saved);
     }
 

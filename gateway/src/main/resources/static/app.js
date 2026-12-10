@@ -326,7 +326,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -336,6 +336,7 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/spending-alert`).catch(() => undefined),
       api(`/api/accounts/${id}/round-up`).catch(() => undefined),
       api(`/api/accounts/${id}/categories`).catch(() => undefined),
+      api(`/api/accounts/${id}/budgets`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -344,6 +345,7 @@ async function selectAccount(id, transactionPage = 0) {
     state.roundUp = roundUp; // the same
     state.categories = categories; // undefined: could not be loaded
     state.categoriesMonth = null; // this month
+    state.budgets = budgets; // undefined: could not be loaded
     state.loan = null;
     state.card = null;
     state.allowance = allowance;
@@ -994,6 +996,7 @@ function accountPanel() {
     allowance ? el("p", { class: "muted allowance" }, allowanceText(allowance)) : null,
     spendingSummary(state.summary),
     categorySection(account, state.categories),
+    budgetSection(account, state.budgets),
     spendingAlertSection(account, state.spendingAlert),
     account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
     accountStatementForm(account),
@@ -1289,6 +1292,76 @@ function categorySection(account, data) {
     el("p", { class: "muted" }, `${moneyFormat.format(data.total)} went out in ${monthLabel(data.month, "long")}.`
       + (unsorted ? " Pick a category for each payment under Transactions to sort the rest." : "")),
     list, table);
+}
+
+/* ---------- Category budgets ---------- */
+
+/** This month's spending against each category budget, with a way to set one. */
+function budgetSection(account, budgets) {
+  if (budgets === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const head = el("div", { class: "goal-head" },
+    el("h3", {}, "Budgets"),
+    el("button", { type: "button", onclick: () => openBudgetDialog(account, null) }, "Set a budget"));
+  if (!budgets.length) {
+    return el("div", { class: "goal goal-empty" },
+      el("p", { class: "muted" }, "Set a monthly budget for a category, such as Eating out, and we'll tell you at 80% and when you go over."),
+      el("button", { type: "button", onclick: () => openBudgetDialog(account, null) }, "Set a budget"));
+  }
+  const rows = budgets.map((budget) => {
+    const label = CATEGORY_LABELS[budget.category] ?? budget.category;
+    const percent = Math.max(0, Math.min(100, budget.percent));
+    // Set through the style property: the page's content security policy blocks style attributes.
+    const fill = el("span");
+    fill.style.width = `${percent}%`;
+    const level = budget.over ? "over" : percent >= 80 ? "near" : "ok";
+    return el("li", { class: "budget" },
+      el("div", { class: "budget-head" },
+        el("strong", {}, label),
+        el("span", { class: "budget-figures" },
+          el("span", { class: "money" }, moneyFormat.format(budget.spent)), ` of ${moneyFormat.format(budget.amount)}`,
+          budget.over ? el("span", { class: "badge badge-danger" }, "Over") : null),
+        el("div", { class: "button-row" },
+          el("button", { type: "button", class: "small", onclick: () => openBudgetDialog(account, budget) }, "Change"),
+          el("button", { type: "button", class: "small", onclick: () => confirmRemoveBudget(account, budget) }, "Remove"))),
+      el("div", {
+        class: `goal-bar spend-bar${level === "over" ? " spend-bar-over" : ""}`,
+        role: "progressbar",
+        "aria-label": `${label} budget: ${percent}% used this month`,
+        "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(percent),
+      }, fill),
+      el("small", { class: "muted" }, budget.over
+        ? `${moneyFormat.format(Number(budget.spent) - Number(budget.amount))} over this month. Payments still go through.`
+        : `${moneyFormat.format(budget.remaining)} left this month · ${percent}% used`));
+  });
+  return el("div", { class: "goal" }, head, el("ul", { class: "budget-list" }, ...rows));
+}
+
+let budgetAccount = null;
+
+function openBudgetDialog(account, budget) {
+  budgetAccount = account;
+  const form = $("budget-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  const taken = new Set((state.budgets ?? []).map((existing) => existing.category));
+  form.elements.category.replaceChildren(...Object.entries(CATEGORY_LABELS)
+    .filter(([value]) => value !== "UNSORTED" && (budget ? value === budget.category : !taken.has(value)))
+    .map(([value, text]) => el("option", { value }, text)));
+  form.elements.category.disabled = Boolean(budget);
+  if (budget) form.elements.amount.value = budget.amount;
+  $("budget-title").textContent = budget ? "Change the budget" : "Set a budget";
+  $("budget-dialog").showModal();
+}
+
+function confirmRemoveBudget(account, budget) {
+  const label = CATEGORY_LABELS[budget.category] ?? budget.category;
+  openConfirm(`Remove the ${label} budget?`, "You won't be told about this category's spending any more.",
+    async () => {
+      await api(`/api/accounts/${account.id}/budgets/${budget.category}`, { method: "DELETE" });
+      toast("Budget removed.");
+      await selectAccount(account.id);
+    }, "Remove");
 }
 
 /* ---------- Money in and out chart ---------- */
@@ -3537,6 +3610,20 @@ $("category-reset").onclick = () => {
     await api(`/api/accounts/${account.id}/transactions/${entry.id}/category`, { method: "DELETE" });
     toast("Category reset.");
     await refreshCategories(account);
+  });
+};
+
+$("budget-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = budgetAccount;
+  submitDialog($("budget-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/budgets/${form.elements.category.value}`, {
+      method: "PUT",
+      body: { amount: form.elements.amount.value.trim().replace(/,/g, "") },
+    });
+    toast("Budget saved.");
+    await selectAccount(account.id);
   });
 };
 

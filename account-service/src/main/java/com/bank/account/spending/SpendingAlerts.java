@@ -4,6 +4,7 @@ import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransactionRepository;
 import com.bank.account.TransactionType;
+import com.bank.account.category.CategoryBudgets;
 import com.bank.common.ResourceNotFoundException;
 import com.bank.common.events.DomainEvents;
 import jakarta.validation.constraints.DecimalMin;
@@ -45,11 +46,14 @@ public class SpendingAlerts {
     private final AccountRepository accounts;
     private final AccountTransactionRepository ledger;
     private final DomainEvents events;
+    /** Category budgets are checked at the same moments as the spending alert. */
+    private final CategoryBudgets budgets;
     private final Clock clock;
 
     SpendingAlerts(SpendingAlertRepository alerts, AccountRepository accounts, AccountTransactionRepository ledger,
-            DomainEvents events, @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
+            DomainEvents events, CategoryBudgets budgets, @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.alerts = alerts;
+        this.budgets = budgets;
         this.accounts = accounts;
         this.ledger = ledger;
         this.events = events;
@@ -88,6 +92,7 @@ public class SpendingAlerts {
      * both send this month's email.
      */
     public void moneyWentOut(Account account) {
+        budgets.check(account);
         alerts.findById(account.getId()).ifPresent(alert -> {
             LocalDate month = YearMonth.now(clock).atDay(1);
             if (month.equals(alert.getAlertedFor())) {

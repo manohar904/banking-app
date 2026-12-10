@@ -453,6 +453,29 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void budgetMessagesAreEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        // The shape account-service publishes: amount is this month's spending on the category.
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"BUDGET_NEARLY_USED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":245.10,\"budget\":300.00,"
+                + "\"category\":\"GROCERIES\",\"accountEnding\":\"7265\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"BUDGET_PASSED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":1310.00,\"budget\":1200.00,"
+                + "\"category\":\"EATING_OUT\",\"accountEnding\":\"7265\"}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "You have used most of your Groceries budget on your account ending 7265",
+                "You are over your Eating out budget on your account ending 7265");
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("Spent on Eating out this month: 1,310.00 of 1,200.00.")
+                .contains("Payments still go through as normal."));
+    }
+
+    @Test
     void aSignInFromANewDeviceIsEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

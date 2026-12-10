@@ -39,6 +39,7 @@ function resetState() {
     cardTransactions: { content: [], page: null },
     cardStatements: [],
     loanBoard: null,
+    flagBoard: null,
   });
 }
 
@@ -231,6 +232,7 @@ async function openAuditLog(source = "accounts", page = 0) {
   state.findAccount = false;
   state.help = null;
   state.loanBoard = null;
+  state.flagBoard = null;
   const version = ++selectionVersion;
   let audit = { source, entries: { content: [], page: null }, actors: {} };
   let failure = null;
@@ -276,6 +278,7 @@ async function selectCustomer(id) {
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.flagBoard = null;
   const version = ++selectionVersion;
   try {
     const [customer, accounts, loans, cards, scheduled, payees, moneyRequests] = await Promise.all([
@@ -408,7 +411,9 @@ function welcomePanel() {
       el("button", { type: "button", class: "welcome-tile tile-audit", onclick: () => openAuditLog() },
         el("strong", {}, "Audit log"), el("span", {}, "See who changed what, and when.")),
       el("button", { type: "button", class: "welcome-tile tile-help", onclick: () => openHelp() },
-        el("strong", {}, "Help requests"), el("span", {}, "Answer customers' questions."))));
+        el("strong", {}, "Help requests"), el("span", {}, "Answer customers' questions.")),
+      el("button", { type: "button", class: "welcome-tile tile-flags", onclick: () => openFlagBoard() },
+        el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual."))));
 }
 
 /** The Customers tile: the first customer in the list, or the New customer form if there are none. */
@@ -428,6 +433,7 @@ function openFindAccount() {
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.flagBoard = null;
   state.customer = null;
   state.account = null;
   state.detailError = null;
@@ -521,6 +527,10 @@ function renderDetail() {
   }
   if (state.loanBoard) {
     detail.replaceChildren(...[error, loanBoardPanel()].filter(Boolean));
+    return;
+  }
+  if (state.flagBoard) {
+    detail.replaceChildren(...[error, flagBoardPanel()].filter(Boolean));
     return;
   }
   if (state.audit) {
@@ -1578,6 +1588,7 @@ async function openHelp(filter = state.help?.filter ?? "WAITING_FOR_BANK", page 
   state.findAccount = false;
   state.audit = null;
   state.loanBoard = null;
+  state.flagBoard = null;
   const version = ++selectionVersion;
   const status = isStaff() && filter !== "ALL" ? `&status=${filter}` : "";
   let requests = { content: [], page: null };
@@ -2044,6 +2055,7 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
   state.findAccount = false;
   state.audit = null;
   state.help = null;
+  state.flagBoard = null;
   const version = ++selectionVersion;
   const status = filter === "ALL" ? "" : `&status=${filter}`;
   let loans = { content: [], page: null };
@@ -2077,6 +2089,7 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
 function closeLoanBoard() {
   selectionVersion++;
   state.loanBoard = null;
+  state.flagBoard = null;
   state.detailError = null;
   renderDetail();
 }
@@ -2111,6 +2124,115 @@ function loanBoardPanel() {
     el("label", { class: "help-filter" }, "Show", select),
     items.length ? el("ul", { class: "help-list" }, ...items) : el("p", { class: "empty" }, "No loans here."),
     pager(loans.page, (next) => openLoanBoard(filter, next)));
+}
+
+/* ---------- Flagged payments (staff) ---------- */
+
+const FLAG_FILTERS = {
+  OPEN: "Waiting for review",
+  LOOKS_FINE: "Looked fine",
+  FRAUD: "Fraud",
+  ALL: "All",
+};
+
+const FLAG_REASONS = {
+  LARGE_AMOUNT: "Large amount",
+  NEW_PAYEE: "Large first payment to this account",
+  RAPID: "Many transfers in a few minutes",
+};
+
+const FLAG_STATUS = {
+  OPEN: ["badge-security", "Waiting"],
+  LOOKS_FINE: ["badge-money", "Looked fine"],
+  FRAUD: ["badge-danger", "Fraud"],
+};
+
+async function openFlagBoard(filter = state.flagBoard?.filter ?? "OPEN", page = 0) {
+  state.findAccount = false;
+  state.audit = null;
+  state.help = null;
+  state.loanBoard = null;
+  const version = ++selectionVersion;
+  const status = filter === "ALL" ? "" : `&status=${filter}`;
+  let flags = { content: [], page: null };
+  let failure = null;
+  try {
+    flags = await api(`/api/payment-flags?page=${page}&size=${HELP_PAGE_SIZE}${status}`);
+  } catch (error) {
+    failure = error.message;
+  }
+  if (version !== selectionVersion) return;
+  state.flagBoard = { filter, page, flags };
+  state.customer = null;
+  state.account = null;
+  state.loan = null;
+  state.detailError = failure;
+  renderCustomers();
+  renderDetail();
+}
+
+function closeFlagBoard() {
+  selectionVersion++;
+  state.flagBoard = null;
+  state.detailError = null;
+  renderDetail();
+}
+
+function flagBoardPanel() {
+  const { filter, flags } = state.flagBoard;
+  const select = el("select", { name: "filter", "aria-label": "Which flags" },
+    ...Object.entries(FLAG_FILTERS).map(([value, label]) => el("option", { value }, label)));
+  select.value = filter;
+  select.addEventListener("change", () => openFlagBoard(select.value));
+
+  const items = flags.content.map((flag) => {
+    const [style, label] = FLAG_STATUS[flag.status] ?? ["badge-off", flag.status];
+    return el("li", { class: "flag-item" },
+      el("div", { class: "flag-main" },
+        el("button", { type: "button", class: "link-button", onclick: () => selectCustomer(flag.customerId) },
+          flag.customerName ?? `Customer ${flag.customerId}`),
+        el("span", { class: "money" }, moneyFormat.format(flag.amount)),
+        el("span", { class: `badge ${style}` }, label)),
+      el("small", { class: "muted block" },
+        `From ${flag.accountNumber} to ${flag.toAccountNumber} · ${dateFormat.format(new Date(flag.createdAt))}`),
+      el("div", { class: "flag-reasons" }, ...flag.reasons.map((reason) =>
+        el("span", { class: "badge badge-off" }, FLAG_REASONS[reason] ?? reason))),
+      flag.reviewNote ? el("small", { class: "muted block" }, `Note: ${flag.reviewNote}`) : null,
+      flag.status === "OPEN"
+        ? el("div", { class: "button-row" },
+            el("button", { type: "button", onclick: () => openFlagReview(flag, "LOOKS_FINE") }, "Looks fine"),
+            el("button", { type: "button", class: "danger", onclick: () => openFlagReview(flag, "FRAUD") }, "Fraud"))
+        : null);
+  });
+
+  return el("div", { class: "panel" },
+    el("div", { class: "panel-head" },
+      el("div", {},
+        el("h2", {}, "Flagged payments"),
+        el("p", { class: "muted" }, "Transfers customers sent that looked unusual. The customer was asked whether it was them. Nothing was stopped.")),
+      el("button", { type: "button", onclick: closeFlagBoard }, "Close")),
+    el("label", { class: "help-filter" }, "Show", select),
+    items.length ? el("ul", { class: "flag-list" }, ...items)
+      : el("p", { class: "empty" }, filter === "OPEN" ? "Nothing waiting for review." : "No flags here."),
+    pager(flags.page, (next) => openFlagBoard(filter, next)));
+}
+
+let reviewingFlag = null;
+
+function openFlagReview(flag, outcome) {
+  reviewingFlag = { flag, outcome };
+  const form = $("flag-review-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  const who = flag.customerName ?? `customer ${flag.customerId}`;
+  $("flag-review-title").textContent = outcome === "FRAUD" ? "Mark as fraud" : "Mark as looking fine";
+  $("flag-review-message").textContent = outcome === "FRAUD"
+    ? `The ${moneyFormat.format(flag.amount)} transfer by ${who} will be recorded as fraud. Freeze their cards and help them change their password as needed; this only records it.`
+    : `The ${moneyFormat.format(flag.amount)} transfer by ${who} will be recorded as fine.`;
+  form.querySelector('[type="submit"]').textContent = outcome === "FRAUD" ? "Mark as fraud" : "Looks fine";
+  form.querySelector('[type="submit"]').classList.toggle("danger", outcome === "FRAUD");
+  $("flag-review-dialog").showModal();
 }
 
 /* ---------- Credit cards ---------- */
@@ -3261,6 +3383,7 @@ $("home").onclick = async (event) => {
     state.audit = null;
     state.help = null;
     state.loanBoard = null;
+    state.flagBoard = null;
     closeCustomer();
   } else {
     // Fetched again, so balances are up to date.
@@ -3624,6 +3747,20 @@ $("budget-form").onsubmit = (event) => {
     });
     toast("Budget saved.");
     await selectAccount(account.id);
+  });
+};
+
+$("flag-review-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { flag, outcome } = reviewingFlag;
+  submitDialog($("flag-review-dialog"), form, async () => {
+    await api(`/api/payment-flags/${flag.id}/review`, {
+      method: "POST",
+      body: { outcome, note: form.elements.note.value.trim() || null },
+    });
+    toast(outcome === "FRAUD" ? "Recorded as fraud." : "Recorded as fine.");
+    await openFlagBoard();
   });
 };
 

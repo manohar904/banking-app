@@ -22,6 +22,9 @@ final class TransactionMessages {
     record Message(String eventId, String type, long customerId, String title, String detail) {
     }
 
+    /** Published by account-service when a transfer the customer sent looks unusual. May not be them, so always sent. */
+    static final String PAYMENT_FLAGGED = "PAYMENT_FLAGGED";
+
     /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
     static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
 
@@ -64,6 +67,9 @@ final class TransactionMessages {
         }
         if (CARD_SECURITY.contains(type)) {
             return cardSecurity(event, type, data);
+        }
+        if (type.equals(PAYMENT_FLAGGED)) {
+            return paymentFlagged(event, data);
         }
         if (BUDGET.contains(type)) {
             return budget(event, type, data);
@@ -173,6 +179,23 @@ final class TransactionMessages {
                 asked ? "Open the app to see who is asking, then pay or decline it.\n"
                         + "Requests you don't answer expire after 30 days.\n"
                         : "No money was sent.\n");
+    }
+
+    /**
+     * A transfer the customer sent that looked unusual. The bank's rules stay out of the wording, so it
+     * does not teach anyone how to stay under them.
+     */
+    private static Message paymentFlagged(JsonNode event, JsonNode data) {
+        if (!data.has("customerId") || !data.path("amount").isNumber()) {
+            return null;
+        }
+        return new Message(event.path("eventId").asString(), PAYMENT_FLAGGED, data.path("customerId").asLong(),
+                "Was this you? A transfer of " + money(data.path("amount")) + " from your account ending "
+                        + data.path("accountEnding").asString(""),
+                "This transfer looked unusual for your account, so we are checking it.\n"
+                        + "If you made it, there is nothing to do.\n"
+                        + "If you did not, change your password now, sign out other devices under Devices in the"
+                        + " app, and tell us through Help straight away.\n");
     }
 
     /** A category budget nearly used up, or passed, this month. */

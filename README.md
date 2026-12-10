@@ -448,6 +448,29 @@ is ever stopped. The account's owner and staff can set them.
 API: `GET /api/accounts/{id}/budgets`, `PUT /api/accounts/{id}/budgets/{category}` with `{"amount"}`, and
 `DELETE /api/accounts/{id}/budgets/{category}`.
 
+### Suspicious activity flags
+
+Every transfer a customer sends (by hand, scheduled, or paying a money request) is checked against three
+rules once it has gone through. A match is recorded in `payment_flags` for staff, and the customer gets
+a "Was this you?" email and notification (`PAYMENT_FLAGGED`), sent even with transaction emails off. The
+message doesn't say which rule matched. Nothing is ever stopped. Transfers between a customer's own
+accounts and transfers staff send are never checked. The rules, each set in `.env`:
+
+| Reason | When | Setting (default) |
+| --- | --- | --- |
+| Large amount | at least this much, or 5 times the customer's average transfer over 90 days (from at least 3) when that is at least 200.00 | `FLAG_LARGE_AMOUNT` (750.00), `FLAG_TIMES_USUAL` (5), `FLAG_RELATIVE_MINIMUM` (200.00) |
+| New payee | a first payment of at least this much to an account the customer has never paid | `FLAG_NEW_PAYEE_AMOUNT` (300.00) |
+| Rapid | this many transfers within this many minutes, flagged once per burst | `FLAG_RAPID_COUNT` (5), `FLAG_RAPID_MINUTES` (10) |
+
+Keep the amounts under the daily transfer limit, or they can never match. Staff open **Flagged payments**
+on the welcome screen: open flags first, with the customer (click to open their page), the amount, both
+account numbers and why it was flagged. **Looks fine** or **Fraud** records the outcome with an optional
+note (`PAYMENT_FLAG_REVIEWED` in the audit log, without the note). Marking fraud only records it: freezing
+cards and changing the password are done as usual.
+
+API (staff only): `GET /api/payment-flags?status=OPEN|LOOKS_FINE|FRAUD&customerId=`, and
+`POST /api/payment-flags/{id}/review` with `{"outcome": "LOOKS_FINE" | "FRAUD", "note"}`.
+
 ### Savings goals
 
 A savings account can have one goal: what it is for ("Holiday", up to 40 characters), an amount and,

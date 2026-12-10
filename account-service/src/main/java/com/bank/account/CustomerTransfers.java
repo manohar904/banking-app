@@ -2,6 +2,7 @@ package com.bank.account;
 
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.TransferAllowanceResponse;
+import com.bank.account.flag.PaymentFlags;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -25,13 +26,19 @@ public class CustomerTransfers {
     /** The same per-customer lock that opening an account takes; sharing it is harmless. */
     private final RetiredCustomers customerLock;
     private final JdbcTemplate jdbc;
+    private final AccountRepository accountRepository;
+    /** Unusual transfers are flagged for staff; nothing is stopped. */
+    private final PaymentFlags paymentFlags;
     private final BigDecimal dailyLimit;
     private final Clock clock;
 
     CustomerTransfers(AccountService accountService, RetiredCustomers customerLock, JdbcTemplate jdbc,
+            AccountRepository accountRepository, PaymentFlags paymentFlags,
             @Value("${bank.transfers.customer-daily-limit}") BigDecimal dailyLimit,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.accountService = accountService;
+        this.accountRepository = accountRepository;
+        this.paymentFlags = paymentFlags;
         this.customerLock = customerLock;
         this.jdbc = jdbc;
         this.dailyLimit = dailyLimit;
@@ -53,7 +60,9 @@ public class CustomerTransfers {
                     : "This is more than you can send today. Your daily limit is " + dailyLimit.toPlainString()
                             + ", and you can still send " + remaining.toPlainString() + " today.");
         }
-        return accountService.transfer(fromAccountId, toAccountNumber, amount, true);
+        AccountResponse sent = accountService.transfer(fromAccountId, toAccountNumber, amount, true);
+        paymentFlags.transferSent(customerId, accountRepository.findById(fromAccountId).orElseThrow(), toAccountNumber, amount);
+        return sent;
     }
 
     @Transactional(readOnly = true)

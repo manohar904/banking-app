@@ -75,6 +75,20 @@ bank:
       # A statement is made on the first of each month. Checked every hour, at a quarter past.
       enabled: true
       cron: "0 15 * * * *"
+  payment-flags:
+    # Transfers customers send are checked against these; a match is flagged for staff and the customer
+    # is told. Nothing is ever stopped. Keep the amounts under the daily transfer limit.
+    # This much or more is always flagged.
+    large-amount: ${FLAG_LARGE_AMOUNT:750.00}
+    # This many times the customer's usual transfer (their average over 90 days, from at least 3) is
+    # flagged too, if it is at least relative-minimum.
+    times-usual: ${FLAG_TIMES_USUAL:5}
+    relative-minimum: ${FLAG_RELATIVE_MINIMUM:200.00}
+    # A first payment to an account the customer has never paid before, of this much or more.
+    new-payee-amount: ${FLAG_NEW_PAYEE_AMOUNT:300.00}
+    # This many transfers within this many minutes.
+    rapid-count: ${FLAG_RAPID_COUNT:5}
+    rapid-minutes: ${FLAG_RAPID_MINUTES:10}
   scheduled-payments:
     # Monthly payments customers set up are sent on their day. Checked every hour, at 25 past.
     enabled: true

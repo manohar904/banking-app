@@ -57,9 +57,10 @@ public class TransactionEmails {
             return;
         }
         // Sent even with the other emails turned off: spending alerts and budgets were asked for on purpose, and a
-        // sign-in from a new device or a card being unfrozen may be someone else in the account.
+        // flagged payment, a sign-in from a new device or a card being unfrozen may be someone else in the account.
         boolean alwaysSent = message.type().equals("SPENDING_ALERT_PASSED")
                 || TransactionMessages.BUDGET.contains(message.type())
+                || message.type().equals(TransactionMessages.PAYMENT_FLAGGED)
                 || message.type().equals(TransactionMessages.NEW_DEVICE)
                 || TransactionMessages.CARD_SECURITY.contains(message.type());
         customers.findById(message.customerId())

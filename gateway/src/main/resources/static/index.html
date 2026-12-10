@@ -331,6 +331,22 @@
     </form>
   </dialog>
 
+  <dialog id="flag-review-dialog">
+    <form id="flag-review-form" method="dialog" novalidate>
+      <h2 id="flag-review-title">Review a flagged payment</h2>
+      <p class="muted" id="flag-review-message"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>What you found (optional)
+        <textarea name="note" maxlength="500" rows="3" placeholder="For example, called the customer: it was their rent"></textarea>
+        <span class="field-error" data-error-for="note"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="goal-dialog">
     <form id="goal-form" method="dialog" novalidate>
       <h2 data-goal-title>Set a savings goal</h2>

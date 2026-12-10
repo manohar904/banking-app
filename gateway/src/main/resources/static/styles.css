@@ -754,3 +754,13 @@ textarea { resize: vertical; min-height: 96px; }
 .budget-figures { flex: 1; color: var(--muted); font-size: 0.875rem; display: inline-flex; gap: 8px; align-items: center; }
 .budget-figures .money { color: var(--text); }
 button.small { padding: 4px 10px; font-size: 0.8125rem; }
+
+/* Flagged payments (staff) */
+.tile-flags { background: var(--danger-soft); color: var(--danger); }
+button.tile-flags:hover:not(:disabled) { background: var(--danger-soft); }
+.flag-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.flag-item { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
+.flag-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.flag-main .money { font-weight: 600; margin-left: auto; }
+.flag-reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+.link-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; cursor: pointer; }

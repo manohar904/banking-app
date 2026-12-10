@@ -187,6 +187,8 @@ function el(tag, props = {}, ...children) {
 const moneyFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const titleCase = (word) => word.charAt(0) + word.slice(1).toLowerCase();
+/** The name the customer gave an account, or its type ("Checking") when it has none. */
+const accountName = (account) => account.nickname || titleCase(account.type);
 
 let toastTimer;
 function toast(message, kind = "success") {
@@ -569,7 +571,7 @@ function customerPanel() {
     },
     el("span", { class: "account-name" },
       el("span", { class: "account-icon", "aria-hidden": "true" }, account.type.charAt(0)),
-      el("span", {}, titleCase(account.type), el("small", { class: "number muted" }, account.accountNumber))),
+      el("span", {}, accountName(account), el("small", { class: "number muted" }, account.accountNumber))),
     el("span", { class: "money" }, moneyFormat.format(account.balance)))));
 
   return el("div", { class: "panel" },
@@ -645,9 +647,17 @@ function auditPanel() {
     pager(entries.page, (next) => openAuditLog(source, next)));
 }
 
+/** The other account in a transfer: one of the customer's own is named, as is a saved payee. */
+function otherAccountText(number) {
+  const own = state.accounts?.find((account) => account.accountNumber === number);
+  if (own) return `${accountName(own)} ${number}`;
+  const payee = state.payees?.find((saved) => saved.accountNumber === number);
+  return payee ? `${payee.name} ${number}` : number;
+}
+
 function entryLabel(entry) {
-  if (entry.type === "TRANSFER_OUT") return `Transfer to ${entry.counterpartyAccountNumber}`;
-  if (entry.type === "TRANSFER_IN") return `Transfer from ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "TRANSFER_OUT") return `Transfer to ${otherAccountText(entry.counterpartyAccountNumber)}`;
+  if (entry.type === "TRANSFER_IN") return `Transfer from ${otherAccountText(entry.counterpartyAccountNumber)}`;
   if (entry.type === "LOAN_PAYOUT") return "Loan paid in";
   if (entry.type === "LOAN_REPAYMENT") return "Loan repayment";
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
@@ -705,6 +715,28 @@ function savingsGoalSection(account, goal) {
       "aria-valuenow": String(percent),
     }, fill),
     detail);
+}
+
+let nicknameAccount = null;
+
+function openNicknameDialog(account) {
+  nicknameAccount = account;
+  const form = $("nickname-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.nickname.value = account.nickname ?? "";
+  $("nickname-remove").hidden = !account.nickname;
+  $("nickname-dialog").showModal();
+}
+
+/** Saves the name, or removes it when the box is left empty. */
+async function saveNickname(account, nickname) {
+  const updated = nickname
+    ? await api(`/api/accounts/${account.id}/nickname`, { method: "PUT", body: { nickname } })
+    : await api(`/api/accounts/${account.id}/nickname`, { method: "DELETE" });
+  toast(updated.nickname ? `Account named "${updated.nickname}".` : "Name removed.");
+  await selectAccount(account.id);
 }
 
 let goalAccount = null;
@@ -875,9 +907,13 @@ function accountPanel() {
   return el("div", { class: "panel" },
     el("div", { class: "panel-head" },
       el("div", {},
-        el("h2", {}, `${titleCase(account.type)} account`),
-        el("p", { class: "muted number" }, account.accountNumber)),
-      isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null),
+        el("h2", {}, account.nickname || `${titleCase(account.type)} account`),
+        el("p", { class: "muted number" },
+          account.nickname ? `${titleCase(account.type)} account · ${account.accountNumber}` : account.accountNumber)),
+      el("div", { class: "button-row" },
+        el("button", { type: "button", onclick: () => openNicknameDialog(account) },
+          account.nickname ? "Rename" : "Name this account"),
+        isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null)),
     el("div", { class: `balance-card balance-${account.type.toLowerCase()}` },
       el("p", { class: "balance-label" }, "Balance"),
       el("p", { class: "balance money" }, moneyFormat.format(account.balance))),
@@ -948,7 +984,8 @@ function searchAccountNumbers(text, ownNumber) {
     if (payee.name.toLowerCase().includes(needle)) numbers.add(payee.accountNumber);
   }
   for (const other of state.accounts) {
-    if (other.accountNumber !== ownNumber && `${other.type} account`.toLowerCase().includes(needle)) {
+    if (other.accountNumber !== ownNumber
+      && `${other.type} account ${other.nickname ?? ""}`.toLowerCase().includes(needle)) {
       numbers.add(other.accountNumber);
     }
   }
@@ -1829,7 +1866,7 @@ async function openLoanDialog() {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.accountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber}`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
   $("loan-quote").textContent = "";
   try {
     loanOffer ??= await api("/api/loans/offer");
@@ -2225,7 +2262,7 @@ function openRequestDialog() {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.toAccountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber}`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
   const picker = payeePicker(form.elements.fromAccountNumber);
   $("request-payee").replaceChildren(...(picker ? [picker] : []));
   $("request-dialog").showModal();
@@ -2240,7 +2277,7 @@ function openPayRequest(request) {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.fromAccountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   $("pay-request-message").textContent =
     `Pay ${moneyFormat.format(request.amount)} to ${request.requesterName ?? "the customer who asked"}`
     + `${request.note ? ` for “${request.note}”` : ""}? It is sent as a transfer and counts towards your daily transfer limit.`;
@@ -2309,7 +2346,7 @@ function openScheduledDialog() {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.fromAccountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   const picker = payeePicker(form.elements.toAccountNumber);
   $("scheduled-payee").replaceChildren(...(picker ? [picker] : []));
   $("scheduled-dialog-message").textContent =
@@ -2467,7 +2504,7 @@ function confirmCloseCard(card) {
 function cardPaymentForm(card) {
   const from = el("select", { name: "fromAccountId", "aria-label": "Pay from" },
     ...state.accounts.map((account) => el("option", { value: account.id },
-      `${titleCase(account.type)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
+      `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   const amount = el("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", "aria-label": "Amount" });
   const error = el("span", { class: "field-error", role: "alert" });
   const pay = el("button", { type: "submit", class: "primary" }, "Pay");
@@ -3283,6 +3320,19 @@ $("payee-form").onsubmit = (event) => {
     toast("Payee saved.");
     await refreshPayees();
   });
+};
+
+$("nickname-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = nicknameAccount;
+  submitDialog($("nickname-dialog"), form, () => saveNickname(account, form.elements.nickname.value.trim()));
+};
+
+$("nickname-remove").onclick = () => {
+  const form = $("nickname-form");
+  const account = nicknameAccount;
+  submitDialog($("nickname-dialog"), form, () => saveNickname(account, ""));
 };
 
 $("category-form").onsubmit = (event) => {

@@ -60,6 +60,10 @@ public class Account {
     /** Savings only: the day the next interest payment is due, for the month before it. */
     private LocalDate nextInterestOn;
 
+    /** A name the customer gave the account, such as "Bills". Null when it has none. */
+    @Column(length = 30)
+    private String nickname;
+
     public Account(Long customerId, String accountNumber, AccountType type) {
         this.customerId = customerId;
         this.accountNumber = accountNumber;
@@ -86,6 +90,11 @@ public class Account {
             throw new IllegalStateException("Only savings accounts earn interest.");
         }
         nextInterestOn = day;
+    }
+
+    /** Gives the account a name, or takes it away with null. Surrounding spaces are dropped. */
+    public void nickname(String name) {
+        nickname = name == null || name.isBlank() ? null : name.strip();
     }
 
     public boolean hasZeroBalance() {

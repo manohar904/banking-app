@@ -383,6 +383,56 @@ job sees it; existing ones were given the first of next month when this was adde
 over the first of a month, the missing months are paid one per run. Each payment sends a transaction
 email, and the account page shows the rate and the next payment day. Checking accounts earn nothing.
 
+### Round-ups
+
+A checking account can round each payment out up to the next 1, 5 or 10 and move the change to one of
+the same customer's savings accounts: a 12.35 withdrawal rounded up to the next 1 moves 0.65. On the
+checking account's page, **Turn on round-ups** picks the savings account and the amount; the card then
+shows what was saved this month and in total, with **Change** and **Turn off**. Withdrawals, transfers
+out, card payments and loan repayments (scheduled and automatic ones too) are rounded up, in the same
+database transaction as the payment. Whole amounts, and payments into the chosen savings account itself,
+move nothing. If there isn't enough money left for the change, the payment goes through and nothing is
+moved: a round-up never stops a payment.
+
+Each round-up is a pair of ledger entries like a transfer's (`ROUND_UP_OUT` and `ROUND_UP_IN`, sharing a
+transfer id), shown as "Round-up to savings ..." and "Round-up from ...". Statements and the money in
+and out chart count them; spending alerts don't (they are saved, not spent), and they don't use up the
+daily transfer limit. Each one records a `ROUND_UP_SAVED` event for the audit log but sends no email.
+The account's owner and staff can set them up.
+
+API: `GET /api/accounts/{id}/round-up` (204 when off), `PUT /api/accounts/{id}/round-up` with
+`{"savingsAccountId", "roundTo"}` (1, 5 or 10), and `DELETE /api/accounts/{id}/round-up`.
+
+### Account nicknames
+
+Any account can be given a name of up to 30 characters, such as "Bills" or "Rainy day". On the account's
+page, **Name this account** (or **Rename**) opens a form; leaving it empty or pressing **Remove name**
+takes the name away. The name then shows instead of the account type in the account list, the account's
+heading, every account picker (transfers, loans, cards, scheduled payments, money requests), transfers
+between the customer's own accounts in the history, and the "Who" box of the transaction search. The
+account's owner and staff can set one. The name stays out of events, like other free text.
+
+API: `PUT /api/accounts/{id}/nickname` with `{"nickname"}` and `DELETE /api/accounts/{id}/nickname`;
+both answer with the account, whose `nickname` is null when it has none.
+
+### Spending categories
+
+Each payment out of an account (withdrawals, transfers out, loan repayments and card payments) has a
+category: Groceries, Bills, Transport, Eating out, Shopping, Entertainment, Health, Home, Travel, Cash,
+Savings, Loans and cards, Gifts or Other. Until the customer picks one, the category comes from the
+payment's type: loan and card repayments are *Loans and cards*, withdrawals *Cash*, round-ups and
+transfers to the customer's own accounts *Savings*, and anything else is *Not sorted*. Under **Transactions** each payment
+out has a small button with its category; it opens a form to pick another, or **Reset** to go back to
+the worked-out one. **Spending by category** on the account page shows a month's money out per
+category, biggest first, with a month picker, a hover tooltip (share and number of payments) and a
+table view. The ledger itself is never changed: picks are kept in `transaction_categories`. The
+account's owner and staff can set them. No events are recorded for them.
+
+API: `GET /api/accounts/{id}/categories?month=YYYY-MM` (this month when left out),
+`PUT /api/accounts/{id}/transactions/{transactionId}/category` with `{"category"}` and
+`DELETE` on the same path. Transaction lists and searches carry each payment out's `category`.
+
+
 ### Savings goals
 
 A savings account can have one goal: what it is for ("Holiday", up to 40 characters), an amount and,

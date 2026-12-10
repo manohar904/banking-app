@@ -725,3 +725,24 @@ textarea { resize: vertical; min-height: 96px; }
 #split-add { justify-self: start; }
 .checkbox-row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .checkbox-row input { width: auto; margin: 0; }
+
+/* Spending by category (account page): one series, ranked bars with the amount at the end. */
+.category-chart { position: relative; display: grid; gap: 6px; margin-top: 8px; }
+.category-row {
+  display: grid; grid-template-columns: minmax(90px, 140px) 1fr auto; align-items: center; gap: 10px;
+  padding: 2px 4px; border-radius: 6px; font-size: 0.875rem;
+}
+.category-row:hover, .category-row:focus-visible { background: var(--accent-soft); outline: none; }
+.category-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.category-track { display: block; height: 12px; }
+.category-bar { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; }
+.category-amount { font-variant-numeric: tabular-nums; }
+.category-chip {
+  display: block; width: fit-content; margin: 2px 0 0 40px; padding: 1px 8px; border-radius: 999px;
+  border: 1px solid var(--border); background: transparent; color: var(--muted);
+  font-size: 0.75rem; line-height: 1.5; cursor: pointer;
+}
+.category-chip:hover { border-color: var(--accent); color: var(--text); }
+.category-unsorted { border-style: dashed; }
+@media (forced-colors: active) { .category-bar { background: CanvasText; } }
+.category-month { width: auto; }

@@ -10,6 +10,7 @@ import com.bank.account.TransactionType;
 import com.bank.account.loan.LoanDtos.LoanOffer;
 import com.bank.account.loan.LoanDtos.LoanQuote;
 import com.bank.account.loan.LoanDtos.LoanResponse;
+import com.bank.account.roundup.RoundUps;
 import com.bank.account.spending.SpendingAlerts;
 import com.bank.common.ConflictException;
 import com.bank.common.ResourceNotFoundException;
@@ -56,12 +57,14 @@ public class LoanService {
     private final DomainEvents events;
     private final LoanTerms terms;
     private final SpendingAlerts spendingAlerts;
+    private final RoundUps roundUps;
     private final Clock clock;
 
     LoanService(LoanRepository loans, LoanRepaymentRepository repayments, AccountRepository accounts,
             AccountTransactionRepository ledger, RetiredCustomers customerLock, DomainEvents events, LoanTerms terms,
-            SpendingAlerts spendingAlerts, @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
+            SpendingAlerts spendingAlerts, RoundUps roundUps, @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.spendingAlerts = spendingAlerts;
+        this.roundUps = roundUps;
         this.loans = loans;
         this.repayments = repayments;
         this.accounts = accounts;
@@ -225,6 +228,7 @@ public class LoanService {
                 "remaining", repayment.remainingAfter()));
         events.record("LOAN_REPAYMENT_TAKEN", saved.getId(), moneyMoved(saved, repayment.amount(), loan.getId()));
         spendingAlerts.moneyWentOut(saved);
+        roundUps.moneyWentOut(saved, repayment.amount(), null);
         if (loan.getStatus() == LoanStatus.PAID_OFF) {
             events.record("LOAN_PAID_OFF", auditId(loan), Map.of("customerId", loan.getCustomerId()));
         }

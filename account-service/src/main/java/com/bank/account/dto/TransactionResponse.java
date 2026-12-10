@@ -2,9 +2,11 @@ package com.bank.account.dto;
 
 import com.bank.account.AccountTransaction;
 import com.bank.account.TransactionType;
+import com.bank.account.category.SpendingCategory;
 import java.math.BigDecimal;
 import java.time.Instant;
 
+/** category is filled in for money going out, and null for money coming in. */
 public record TransactionResponse(
         Long id,
         Long accountId,
@@ -12,7 +14,12 @@ public record TransactionResponse(
         BigDecimal amount,
         BigDecimal balanceAfter,
         String counterpartyAccountNumber,
-        Instant createdAt) {
+        Instant createdAt,
+        SpendingCategory category) {
+
+    /** An entry's category after it was changed. chosen is false when it comes from the entry's type. */
+    public record CategoryView(Long transactionId, SpendingCategory category, boolean chosen) {
+    }
 
     public static TransactionResponse from(AccountTransaction transaction) {
         return new TransactionResponse(
@@ -22,6 +29,12 @@ public record TransactionResponse(
                 transaction.getAmount(),
                 transaction.getBalanceAfter(),
                 transaction.getCounterpartyAccountNumber(),
-                transaction.getCreatedAt());
+                transaction.getCreatedAt(),
+                null);
+    }
+
+    public TransactionResponse withCategory(SpendingCategory newCategory) {
+        return new TransactionResponse(id, accountId, type, amount, balanceAfter, counterpartyAccountNumber, createdAt,
+                newCategory);
     }
 }

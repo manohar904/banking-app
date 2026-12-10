@@ -20,6 +20,17 @@ class SecurityConfig {
         return ServiceSecurity.build(http, decoder, requests -> requests
                 .requestMatchers(HttpMethod.GET, "/api/accounts", "/api/accounts/**").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.POST, "/api/accounts/*/transfer").hasAnyRole(ServiceSecurity.PEOPLE)
+                // A customer sets up round-ups on their own accounts; @PreAuthorize keeps them to their own.
+                .requestMatchers(HttpMethod.PUT, "/api/accounts/*/round-up").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/round-up").hasAnyRole(ServiceSecurity.PEOPLE)
+                // A customer names their own accounts; @PreAuthorize keeps them to their own.
+                .requestMatchers(HttpMethod.PUT, "/api/accounts/*/nickname").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/nickname").hasAnyRole(ServiceSecurity.PEOPLE)
+                // A customer sorts their own payments into categories; @PreAuthorize keeps them to their own.
+                .requestMatchers(HttpMethod.PUT, "/api/accounts/*/transactions/*/category")
+                .hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/transactions/*/category")
+                .hasAnyRole(ServiceSecurity.PEOPLE)
                 // A customer sets their own savings goals; @PreAuthorize keeps them to their own accounts.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)

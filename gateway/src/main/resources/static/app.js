@@ -187,6 +187,8 @@ function el(tag, props = {}, ...children) {
 const moneyFormat = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const titleCase = (word) => word.charAt(0) + word.slice(1).toLowerCase();
+/** The name the customer gave an account, or its type ("Checking") when it has none. */
+const accountName = (account) => account.nickname || titleCase(account.type);
 
 let toastTimer;
 function toast(message, kind = "success") {
@@ -324,7 +326,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -332,11 +334,16 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/summary?months=12`).catch(() => null),
       api(`/api/accounts/${id}/goal`).catch(() => undefined),
       api(`/api/accounts/${id}/spending-alert`).catch(() => undefined),
+      api(`/api/accounts/${id}/round-up`).catch(() => undefined),
+      api(`/api/accounts/${id}/categories`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
     state.goal = goal; // null: no goal; undefined: it could not be loaded
     state.spendingAlert = spendingAlert; // the same
+    state.roundUp = roundUp; // the same
+    state.categories = categories; // undefined: could not be loaded
+    state.categoriesMonth = null; // this month
     state.loan = null;
     state.card = null;
     state.allowance = allowance;
@@ -566,7 +573,7 @@ function customerPanel() {
     },
     el("span", { class: "account-name" },
       el("span", { class: "account-icon", "aria-hidden": "true" }, account.type.charAt(0)),
-      el("span", {}, titleCase(account.type), el("small", { class: "number muted" }, account.accountNumber))),
+      el("span", {}, accountName(account), el("small", { class: "number muted" }, account.accountNumber))),
     el("span", { class: "money" }, moneyFormat.format(account.balance)))));
 
   return el("div", { class: "panel" },
@@ -642,12 +649,22 @@ function auditPanel() {
     pager(entries.page, (next) => openAuditLog(source, next)));
 }
 
+/** The other account in a transfer: one of the customer's own is named, as is a saved payee. */
+function otherAccountText(number) {
+  const own = state.accounts?.find((account) => account.accountNumber === number);
+  if (own) return `${accountName(own)} ${number}`;
+  const payee = state.payees?.find((saved) => saved.accountNumber === number);
+  return payee ? `${payee.name} ${number}` : number;
+}
+
 function entryLabel(entry) {
-  if (entry.type === "TRANSFER_OUT") return `Transfer to ${entry.counterpartyAccountNumber}`;
-  if (entry.type === "TRANSFER_IN") return `Transfer from ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "TRANSFER_OUT") return `Transfer to ${otherAccountText(entry.counterpartyAccountNumber)}`;
+  if (entry.type === "TRANSFER_IN") return `Transfer from ${otherAccountText(entry.counterpartyAccountNumber)}`;
   if (entry.type === "LOAN_PAYOUT") return "Loan paid in";
   if (entry.type === "LOAN_REPAYMENT") return "Loan repayment";
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
+  if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
   return titleCase(entry.type);
 }
 
@@ -702,6 +719,28 @@ function savingsGoalSection(account, goal) {
       "aria-valuenow": String(percent),
     }, fill),
     detail);
+}
+
+let nicknameAccount = null;
+
+function openNicknameDialog(account) {
+  nicknameAccount = account;
+  const form = $("nickname-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.nickname.value = account.nickname ?? "";
+  $("nickname-remove").hidden = !account.nickname;
+  $("nickname-dialog").showModal();
+}
+
+/** Saves the name, or removes it when the box is left empty. */
+async function saveNickname(account, nickname) {
+  const updated = nickname
+    ? await api(`/api/accounts/${account.id}/nickname`, { method: "PUT", body: { nickname } })
+    : await api(`/api/accounts/${account.id}/nickname`, { method: "DELETE" });
+  toast(updated.nickname ? `Account named "${updated.nickname}".` : "Name removed.");
+  await selectAccount(account.id);
 }
 
 let goalAccount = null;
@@ -795,6 +834,60 @@ function confirmRemoveSpendingAlert(account) {
     }, "Remove");
 }
 
+/* ---------- Round-ups ---------- */
+
+/** What the account's round-ups have saved, or an offer to turn them on when there is a savings account. */
+function roundUpSection(account, roundUp) {
+  if (roundUp === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const savings = state.accounts.filter((other) => other.type === "SAVINGS");
+  if (roundUp === null) {
+    if (!savings.length) return null; // Nowhere to put them yet.
+    return el("div", { class: "goal goal-empty" },
+      el("p", { class: "muted" }, "Round each payment up to the next 1, 5 or 10 and save the change automatically."),
+      el("button", { type: "button", onclick: () => openRoundUpDialog(account, null) }, "Turn on round-ups"));
+  }
+  const target = state.accounts.find((other) => other.id === roundUp.savingsAccountId);
+  const targetText = target ? `${accountName(target)} ${target.accountNumber}` : roundUp.savingsAccountNumber;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Round-ups"),
+      el("div", { class: "button-row" },
+        el("button", { type: "button", onclick: () => openRoundUpDialog(account, roundUp) }, "Change"),
+        el("button", { type: "button", onclick: () => confirmRemoveRoundUp(account) }, "Turn off"))),
+    el("p", { class: "goal-amounts" },
+      el("span", { class: "money" }, moneyFormat.format(roundUp.savedThisMonth)),
+      ` saved this month · ${moneyFormat.format(roundUp.savedInTotal)} in total`),
+    el("p", { class: "muted" },
+      `Each payment out is rounded up to the next ${moneyFormat.format(roundUp.roundTo)} and the change goes to ${targetText}. `
+      + "If there isn't enough money for the change, the payment still goes through without it."));
+}
+
+let roundUpAccount = null;
+
+function openRoundUpDialog(account, roundUp) {
+  roundUpAccount = account;
+  const form = $("round-up-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.savingsAccountId.replaceChildren(...state.accounts.filter((other) => other.type === "SAVINGS")
+    .map((other) => el("option", { value: other.id, selected: other.id === roundUp?.savingsAccountId ? "" : null },
+      `${accountName(other)} ${other.accountNumber}`)));
+  if (roundUp) form.elements.roundTo.value = String(Number(roundUp.roundTo));
+  $("round-up-title").textContent = roundUp ? "Change round-ups" : "Turn on round-ups";
+  $("round-up-dialog").showModal();
+}
+
+function confirmRemoveRoundUp(account) {
+  openConfirm("Turn off round-ups?",
+    "Payments won't be rounded up any more. What has been saved stays in your savings account.",
+    async () => {
+      await api(`/api/accounts/${account.id}/round-up`, { method: "DELETE" });
+      toast("Round-ups turned off.");
+      await selectAccount(account.id);
+    }, "Turn off");
+}
+
 /** Customers have a daily limit on the transfers they send themselves; staff transfers have none. */
 function allowanceText({ dailyLimit, remainingToday }) {
   const remaining = moneyFormat.format(remainingToday);
@@ -857,12 +950,13 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
         el("span", { class: `txn-icon ${isCredit ? "txn-in" : "txn-out"}`, "aria-hidden": "true" }, isCredit ? "↓" : "↑"),
-        entryLabel(entry))),
+        entryLabel(entry)),
+        entry.category ? categoryChip(account, entry) : null),
       el("td", { class: `right number${isCredit ? " credit" : ""}` },
         `${isCredit ? "+" : "−"}${moneyFormat.format(entry.amount)}`),
       el("td", { class: "right number" }, moneyFormat.format(entry.balanceAfter)));
@@ -871,9 +965,13 @@ function accountPanel() {
   return el("div", { class: "panel" },
     el("div", { class: "panel-head" },
       el("div", {},
-        el("h2", {}, `${titleCase(account.type)} account`),
-        el("p", { class: "muted number" }, account.accountNumber)),
-      isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null),
+        el("h2", {}, account.nickname || `${titleCase(account.type)} account`),
+        el("p", { class: "muted number" },
+          account.nickname ? `${titleCase(account.type)} account · ${account.accountNumber}` : account.accountNumber)),
+      el("div", { class: "button-row" },
+        el("button", { type: "button", onclick: () => openNicknameDialog(account) },
+          account.nickname ? "Rename" : "Name this account"),
+        isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null)),
     el("div", { class: `balance-card balance-${account.type.toLowerCase()}` },
       el("p", { class: "balance-label" }, "Balance"),
       el("p", { class: "balance money" }, moneyFormat.format(account.balance))),
@@ -895,7 +993,9 @@ function accountPanel() {
     amountError,
     allowance ? el("p", { class: "muted allowance" }, allowanceText(allowance)) : null,
     spendingSummary(state.summary),
+    categorySection(account, state.categories),
     spendingAlertSection(account, state.spendingAlert),
+    account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
     transactionSearchForm(account),
@@ -926,6 +1026,7 @@ const SEARCH_KINDS = [
   ["CARD_PAYMENT", "Credit card payments", [["type", "CARD_PAYMENT"]]],
   ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
+  ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
 ];
 
 /**
@@ -943,7 +1044,8 @@ function searchAccountNumbers(text, ownNumber) {
     if (payee.name.toLowerCase().includes(needle)) numbers.add(payee.accountNumber);
   }
   for (const other of state.accounts) {
-    if (other.accountNumber !== ownNumber && `${other.type} account`.toLowerCase().includes(needle)) {
+    if (other.accountNumber !== ownNumber
+      && `${other.type} account ${other.nickname ?? ""}`.toLowerCase().includes(needle)) {
       numbers.add(other.accountNumber);
     }
   }
@@ -1050,6 +1152,143 @@ function statementMonths(openedAt) {
     months.push({ value, text: months.length === 0 ? `${label.format(date)} (so far)` : label.format(date) });
   }
   return months;
+}
+
+/* ---------- Spending categories ---------- */
+
+const CATEGORY_LABELS = {
+  GROCERIES: "Groceries",
+  BILLS: "Bills",
+  TRANSPORT: "Transport",
+  EATING_OUT: "Eating out",
+  SHOPPING: "Shopping",
+  ENTERTAINMENT: "Entertainment",
+  HEALTH: "Health",
+  HOME: "Home",
+  TRAVEL: "Travel",
+  CASH: "Cash",
+  SAVINGS: "Savings",
+  LOANS_AND_CARDS: "Loans and cards",
+  GIFTS: "Gifts",
+  OTHER: "Other",
+  UNSORTED: "Not sorted",
+};
+
+/** The small button under a payment out that shows its category and changes it. */
+function categoryChip(account, entry) {
+  const label = CATEGORY_LABELS[entry.category] ?? entry.category;
+  return el("button", {
+    type: "button",
+    class: `category-chip${entry.category === "UNSORTED" ? " category-unsorted" : ""}`,
+    "aria-label": `Category: ${label}. Change it`,
+    onclick: () => openCategoryDialog(account, entry),
+  }, entry.category === "UNSORTED" ? "Pick a category" : label);
+}
+
+let categoryEntry = null;
+
+function openCategoryDialog(account, entry) {
+  categoryEntry = { account, entry };
+  const form = $("category-form");
+  form.reset();
+  showFormError(form, null);
+  form.elements.category.replaceChildren(...Object.entries(CATEGORY_LABELS)
+    .filter(([value]) => value !== "UNSORTED")
+    .map(([value, text]) => el("option", { value, selected: value === entry.category ? "" : null }, text)));
+  $("category-entry").textContent =
+    `${entryLabel(entry)}, ${moneyFormat.format(entry.amount)} on ${dateFormat.format(new Date(entry.createdAt))}`;
+  $("category-dialog").showModal();
+}
+
+/** Reloads the open account's entries and this month's breakdown after a category changed. */
+async function refreshCategories(account) {
+  const month = state.categoriesMonth;
+  await selectAccount(account.id, state.transactionPage ?? 0);
+  if (month) await loadCategoryMonth(account, month);
+}
+
+async function loadCategoryMonth(account, month) {
+  const version = selectionVersion;
+  let data;
+  try {
+    data = await api(`/api/accounts/${account.id}/categories?month=${month}`);
+  } catch {
+    data = undefined;
+  }
+  if (version !== selectionVersion || state.account?.id !== account.id) return;
+  state.categories = data;
+  state.categoriesMonth = month;
+  renderDetail();
+}
+
+/** Money out per category in one month: a ranked bar list, one series, so no legend. */
+function categorySection(account, data) {
+  if (data === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const months = statementMonths(account.createdAt);
+  const picker = el("select", { class: "category-month", "aria-label": "Month" },
+    ...months.map((option) => el("option", { value: option.value, selected: option.value === data.month ? "" : null }, option.text)));
+  // A listener, not an onchange attribute: the page's content security policy blocks inline handlers.
+  picker.addEventListener("change", () => loadCategoryMonth(account, picker.value));
+  const head = el("div", { class: "goal-head" }, el("h3", {}, "Spending by category"), picker);
+  if (!data.categories.length) {
+    return el("div", { class: "spaced-top" }, head,
+      el("p", { class: "empty" }, "No money went out this month. Payments out will be grouped here."));
+  }
+  const top = Math.max(...data.categories.map((row) => Number(row.amount)));
+  const total = Number(data.total);
+  const list = el("div", { class: "category-chart" });
+  const tooltip = el("div", { class: "chart-tooltip", role: "status", hidden: "" });
+  const rows = data.categories.map((row) => {
+    const label = CATEGORY_LABELS[row.category] ?? row.category;
+    const share = total > 0 ? Math.round((Number(row.amount) / total) * 100) : 0;
+    // Set through the style property: the page's content security policy blocks style attributes.
+    const bar = el("span", { class: "category-bar bar-out" });
+    bar.style.width = `${Math.max(1, (Number(row.amount) / top) * 100)}%`;
+    const line = el("div", { class: "category-row", tabindex: "0",
+      "aria-label": `${label}: ${moneyFormat.format(row.amount)}, ${share}% of money out, ${row.payments} ${row.payments === 1 ? "payment" : "payments"}` },
+      el("span", { class: "category-name" }, label),
+      el("span", { class: "category-track" }, bar),
+      el("span", { class: "money category-amount" }, moneyFormat.format(row.amount)));
+    const show = () => {
+      tooltip.replaceChildren(
+        el("strong", {}, label),
+        el("div", { class: "chart-row" }, el("span", {}, "Spent"), moneyFormat.format(row.amount)),
+        el("div", { class: "chart-row" }, el("span", {}, "Share of money out"), `${share}%`),
+        el("div", { class: "chart-row" }, el("span", {}, "Payments"), String(row.payments)));
+      tooltip.hidden = false;
+      // Past the end of the bar: the bars are ranked, so the ones below are shorter and nothing is
+      // covered. The longest bars leave no room, so there it sits before the bar's end instead.
+      const end = line.offsetLeft + line.querySelector(".category-track").offsetLeft + bar.offsetWidth;
+      const right = end + 8;
+      tooltip.style.left = `${right + tooltip.offsetWidth <= list.clientWidth ? right : Math.max(0, end - 8 - tooltip.offsetWidth)}px`;
+      tooltip.style.top = `${line.offsetTop}px`;
+    };
+    const hide = () => { tooltip.hidden = true; };
+    line.addEventListener("pointerenter", show);
+    line.addEventListener("pointerleave", hide);
+    line.addEventListener("focus", show);
+    line.addEventListener("blur", hide);
+    return line;
+  });
+  list.append(...rows, tooltip);
+  const unsorted = data.categories.find((row) => row.category === "UNSORTED");
+  const table = el("details", { class: "chart-table" },
+    el("summary", {}, "Show as a table"),
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "Category"),
+        el("th", { scope: "col", class: "right" }, "Payments"),
+        el("th", { scope: "col", class: "right" }, "Share"),
+        el("th", { scope: "col", class: "right" }, "Spent"))),
+      el("tbody", {}, ...data.categories.map((row) => el("tr", {},
+        el("td", {}, CATEGORY_LABELS[row.category] ?? row.category),
+        el("td", { class: "right number" }, String(row.payments)),
+        el("td", { class: "right number" }, `${total > 0 ? Math.round((Number(row.amount) / total) * 100) : 0}%`),
+        el("td", { class: "right number" }, moneyFormat.format(row.amount))))))));
+  return el("div", { class: "spaced-top" }, head,
+    el("p", { class: "muted" }, `${moneyFormat.format(data.total)} went out in ${monthLabel(data.month, "long")}.`
+      + (unsorted ? " Pick a category for each payment under Transactions to sort the rest." : "")),
+    list, table);
 }
 
 /* ---------- Money in and out chart ---------- */
@@ -1687,7 +1926,7 @@ async function openLoanDialog() {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.accountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber}`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
   $("loan-quote").textContent = "";
   try {
     loanOffer ??= await api("/api/loans/offer");
@@ -2098,7 +2337,7 @@ function openSplitDialog() {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.toAccountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber}`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
   $("split-payees").replaceChildren(...state.payees.map((payee) =>
     el("option", { value: payee.accountNumber }, payee.name)));
   $("split-people").replaceChildren();
@@ -2162,7 +2401,7 @@ function openRequestDialog() {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.toAccountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber}`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
   const picker = payeePicker(form.elements.fromAccountNumber);
   $("request-payee").replaceChildren(...(picker ? [picker] : []));
   $("request-dialog").showModal();
@@ -2177,7 +2416,7 @@ function openPayRequest(request) {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.fromAccountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   $("pay-request-message").textContent =
     `Pay ${moneyFormat.format(request.amount)} to ${request.requesterName ?? "the customer who asked"}`
     + `${request.note ? ` for “${request.note}”` : ""}? It is sent as a transfer and counts towards your daily transfer limit.`;
@@ -2246,7 +2485,7 @@ function openScheduledDialog() {
   showFormError(form, null);
   clearFieldErrors(form);
   form.elements.fromAccountId.replaceChildren(...state.accounts.map((account) =>
-    el("option", { value: account.id }, `${titleCase(account.type)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   const picker = payeePicker(form.elements.toAccountNumber);
   $("scheduled-payee").replaceChildren(...(picker ? [picker] : []));
   $("scheduled-dialog-message").textContent =
@@ -2404,7 +2643,7 @@ function confirmCloseCard(card) {
 function cardPaymentForm(card) {
   const from = el("select", { name: "fromAccountId", "aria-label": "Pay from" },
     ...state.accounts.map((account) => el("option", { value: account.id },
-      `${titleCase(account.type)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
+      `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   const amount = el("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", "aria-label": "Amount" });
   const error = el("span", { class: "field-error", role: "alert" });
   const pay = el("button", { type: "submit", class: "primary" }, "Pay");
@@ -3248,6 +3487,56 @@ $("payee-form").onsubmit = (event) => {
     });
     toast("Payee saved.");
     await refreshPayees();
+  });
+};
+
+$("round-up-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = roundUpAccount;
+  submitDialog($("round-up-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/round-up`, {
+      method: "PUT",
+      body: { savingsAccountId: Number(form.elements.savingsAccountId.value), roundTo: Number(form.elements.roundTo.value) },
+    });
+    toast("Round-ups saved.");
+    await selectAccount(account.id);
+  });
+};
+
+$("nickname-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = nicknameAccount;
+  submitDialog($("nickname-dialog"), form, () => saveNickname(account, form.elements.nickname.value.trim()));
+};
+
+$("nickname-remove").onclick = () => {
+  const form = $("nickname-form");
+  const account = nicknameAccount;
+  submitDialog($("nickname-dialog"), form, () => saveNickname(account, ""));
+};
+
+$("category-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { account, entry } = categoryEntry;
+  submitDialog($("category-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/transactions/${entry.id}/category`, {
+      method: "PUT", body: { category: form.elements.category.value },
+    });
+    toast("Category saved.");
+    await refreshCategories(account);
+  });
+};
+
+$("category-reset").onclick = () => {
+  const form = $("category-form");
+  const { account, entry } = categoryEntry;
+  submitDialog($("category-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/transactions/${entry.id}/category`, { method: "DELETE" });
+    toast("Category reset.");
+    await refreshCategories(account);
   });
 };
 

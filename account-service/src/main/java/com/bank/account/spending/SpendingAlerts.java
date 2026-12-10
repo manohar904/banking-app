@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
  * An amount of money out in a calendar month that the account's owner wants to hear about. When a
  * payment takes the month's money out over it, a SPENDING_ALERT_PASSED event is recorded and the
  * customer is emailed; once a month at most. It only tells: no payment is ever stopped by it. Months
- * are in the bank's time zone and count what the statements count as money out. Who may see or change
+ * are in the bank's time zone and count what the statements count as money out, apart from round-ups
+ * (TransactionType.SPENDING), which are saved rather than spent. Who may see or change
  * the account is checked by the caller.
  */
 @Service
@@ -105,7 +106,7 @@ public class SpendingAlerts {
     }
 
     private BigDecimal spentThisMonth(Long accountId) {
-        BigDecimal spent = ledger.sumOfTypesSince(accountId, TransactionType.MONEY_OUT,
+        BigDecimal spent = ledger.sumOfTypesSince(accountId, TransactionType.SPENDING,
                 YearMonth.now(clock).atDay(1).atStartOfDay(clock.getZone()).toInstant());
         return spent == null ? BigDecimal.ZERO.setScale(2) : spent.setScale(2);
     }

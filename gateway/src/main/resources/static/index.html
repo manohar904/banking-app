@@ -286,6 +286,30 @@
     </form>
   </dialog>
 
+  <dialog id="round-up-dialog">
+    <form id="round-up-form" method="dialog" novalidate>
+      <h2 id="round-up-title">Turn on round-ups</h2>
+      <p class="muted">Each payment out of this account (withdrawals, transfers, loan repayments and card payments) is rounded up, and the change moves to your savings. A payment of 12.35 rounded up to the next 1 saves 0.65. Payments into that savings account aren't rounded up.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Save the change in
+        <select name="savingsAccountId"></select>
+        <span class="field-error" data-error-for="savingsAccountId"></span>
+      </label>
+      <label>Round up to the next
+        <select name="roundTo">
+          <option value="1">1.00</option>
+          <option value="5">5.00</option>
+          <option value="10">10.00</option>
+        </select>
+        <span class="field-error" data-error-for="roundTo"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="scheduled-dialog">
     <form id="scheduled-form" method="dialog" novalidate>
       <h2>Set up a monthly payment</h2>

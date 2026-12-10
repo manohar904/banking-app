@@ -383,6 +383,26 @@ job sees it; existing ones were given the first of next month when this was adde
 over the first of a month, the missing months are paid one per run. Each payment sends a transaction
 email, and the account page shows the rate and the next payment day. Checking accounts earn nothing.
 
+### Round-ups
+
+A checking account can round each payment out up to the next 1, 5 or 10 and move the change to one of
+the same customer's savings accounts: a 12.35 withdrawal rounded up to the next 1 moves 0.65. On the
+checking account's page, **Turn on round-ups** picks the savings account and the amount; the card then
+shows what was saved this month and in total, with **Change** and **Turn off**. Withdrawals, transfers
+out, card payments and loan repayments (scheduled and automatic ones too) are rounded up, in the same
+database transaction as the payment. Whole amounts, and payments into the chosen savings account itself,
+move nothing. If there isn't enough money left for the change, the payment goes through and nothing is
+moved: a round-up never stops a payment.
+
+Each round-up is a pair of ledger entries like a transfer's (`ROUND_UP_OUT` and `ROUND_UP_IN`, sharing a
+transfer id), shown as "Round-up to savings ..." and "Round-up from ...". Statements and the money in
+and out chart count them; spending alerts don't (they are saved, not spent), and they don't use up the
+daily transfer limit. Each one records a `ROUND_UP_SAVED` event for the audit log but sends no email.
+The account's owner and staff can set them up.
+
+API: `GET /api/accounts/{id}/round-up` (204 when off), `PUT /api/accounts/{id}/round-up` with
+`{"savingsAccountId", "roundTo"}` (1, 5 or 10), and `DELETE /api/accounts/{id}/round-up`.
+
 ### Savings goals
 
 A savings account can have one goal: what it is for ("Holiday", up to 40 characters), an amount and,

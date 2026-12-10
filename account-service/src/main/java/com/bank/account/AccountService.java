@@ -7,6 +7,7 @@ import com.bank.account.dto.CreateAccountRequest;
 import com.bank.account.dto.TransactionResponse;
 import com.bank.account.loan.LoanRepository;
 import com.bank.account.loan.LoanStatus;
+import com.bank.account.roundup.RoundUps;
 import com.bank.account.scheduled.ScheduledPayment;
 import com.bank.account.scheduled.ScheduledPaymentRepository;
 import com.bank.account.spending.SpendingAlerts;
@@ -43,6 +44,7 @@ public class AccountService {
     private final CardRepository cardRepository;
     private final ScheduledPaymentRepository scheduledPayments;
     private final SpendingAlerts spendingAlerts;
+    private final RoundUps roundUps;
     private final SecureRandom random = new SecureRandom();
 
     public AccountResponse create(CreateAccountRequest request) {
@@ -118,6 +120,7 @@ public class AccountService {
             receiveTransfer(to, from, amount, transferId, byCustomer);
             sendTransfer(from, to, amount, transferId, byCustomer);
         }
+        roundUps.moneyWentOut(from, amount, to.getAccountNumber());
         return AccountResponse.from(from);
     }
 
@@ -193,6 +196,7 @@ public class AccountService {
                         "customerId", saved.getCustomerId(), "accountEnding", accountEnding(saved)));
         if (type == TransactionType.WITHDRAWAL) {
             spendingAlerts.moneyWentOut(saved);
+            roundUps.moneyWentOut(saved, amount, null);
         }
         return AccountResponse.from(saved);
     }

@@ -211,6 +211,8 @@ public class AccountStatements {
             case LOAN_REPAYMENT -> "Loan repayment";
             case CARD_PAYMENT -> "Credit card payment";
             case INTEREST -> "Interest";
+            case ROUND_UP_OUT -> "Round-up to savings " + entry.getCounterpartyAccountNumber();
+            case ROUND_UP_IN -> "Round-up from " + entry.getCounterpartyAccountNumber();
         };
     }
 

@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import com.bank.account.scheduled.ScheduledPaymentRepository;
 import com.bank.account.card.CardRepository;
 import com.bank.account.loan.LoanRepository;
+import com.bank.account.roundup.RoundUps;
 import com.bank.account.spending.SpendingAlerts;
 import com.bank.common.ConflictException;
 import com.bank.common.events.DomainEvents;
@@ -59,6 +60,9 @@ class AccountServiceTest {
 
     @Mock
     private SpendingAlerts spendingAlerts;
+
+    @Mock
+    private RoundUps roundUps;
 
     @InjectMocks
     private AccountService accountService;

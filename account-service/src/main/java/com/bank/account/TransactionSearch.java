@@ -34,7 +34,7 @@ public class TransactionSearch {
 
     /** Money coming into the account; everything else is money going out. */
     public static final Set<TransactionType> MONEY_IN = EnumSet.of(TransactionType.DEPOSIT, TransactionType.TRANSFER_IN,
-            TransactionType.LOAN_PAYOUT, TransactionType.INTEREST);
+            TransactionType.LOAN_PAYOUT, TransactionType.INTEREST, TransactionType.ROUND_UP_IN);
 
     /** Most account numbers one search may look for (a payee name can match several payees). */
     static final int MAX_ACCOUNT_NUMBERS = 20;

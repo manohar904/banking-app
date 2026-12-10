@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -20,6 +21,17 @@ final class TransactionMessages {
     /** One thing to tell one customer. The title is a full sentence without the final full stop. */
     record Message(String eventId, String type, long customerId, String title, String detail) {
     }
+
+    /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
+    static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
+
+    /** How categories read in messages; account-service sends the names. */
+    private static final Map<String, String> CATEGORY_NAMES = Map.ofEntries(
+            Map.entry("GROCERIES", "Groceries"), Map.entry("BILLS", "Bills"), Map.entry("TRANSPORT", "Transport"),
+            Map.entry("EATING_OUT", "Eating out"), Map.entry("SHOPPING", "Shopping"),
+            Map.entry("ENTERTAINMENT", "Entertainment"), Map.entry("HEALTH", "Health"), Map.entry("HOME", "Home"),
+            Map.entry("TRAVEL", "Travel"), Map.entry("CASH", "Cash"), Map.entry("SAVINGS", "Savings"),
+            Map.entry("LOANS_AND_CARDS", "Loans and cards"), Map.entry("GIFTS", "Gifts"), Map.entry("OTHER", "Other"));
 
     /** Published by auth-service when someone signs in from a browser it has not seen them use. */
     static final String NEW_DEVICE = "NEW_DEVICE_SIGNED_IN";
@@ -52,6 +64,9 @@ final class TransactionMessages {
         }
         if (CARD_SECURITY.contains(type)) {
             return cardSecurity(event, type, data);
+        }
+        if (BUDGET.contains(type)) {
+            return budget(event, type, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -158,6 +173,22 @@ final class TransactionMessages {
                 asked ? "Open the app to see who is asking, then pay or decline it.\n"
                         + "Requests you don't answer expire after 30 days.\n"
                         : "No money was sent.\n");
+    }
+
+    /** A category budget nearly used up, or passed, this month. */
+    private static Message budget(JsonNode event, String type, JsonNode data) {
+        if (!data.has("customerId") || !data.path("amount").isNumber() || !data.path("budget").isNumber()) {
+            return null;
+        }
+        String category = CATEGORY_NAMES.getOrDefault(data.path("category").asString(""), "a category");
+        String ending = data.path("accountEnding").asString("");
+        String title = type.equals("BUDGET_PASSED")
+                ? "You are over your " + category + " budget on your account ending " + ending
+                : "You have used most of your " + category + " budget on your account ending " + ending;
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(), title,
+                "Spent on " + category + " this month: " + money(data.path("amount")) + " of "
+                        + money(data.path("budget")) + ".\n"
+                        + "Payments still go through as normal. You can change the budget on the account's page.\n");
     }
 
     private static String headline(String eventType) {

@@ -26,6 +26,9 @@ class SecurityConfig {
                 // A customer names their own accounts; @PreAuthorize keeps them to their own.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/nickname").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/nickname").hasAnyRole(ServiceSecurity.PEOPLE)
+                // A customer sets budgets on their own accounts; @PreAuthorize keeps them to their own.
+                .requestMatchers(HttpMethod.PUT, "/api/accounts/*/budgets/*").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/budgets/*").hasAnyRole(ServiceSecurity.PEOPLE)
                 // A customer sorts their own payments into categories; @PreAuthorize keeps them to their own.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/transactions/*/category")
                 .hasAnyRole(ServiceSecurity.PEOPLE)

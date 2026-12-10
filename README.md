@@ -433,6 +433,21 @@ API: `GET /api/accounts/{id}/categories?month=YYYY-MM` (this month when left out
 `DELETE` on the same path. Transaction lists and searches carry each payment out's `category`.
 
 
+### Category budgets
+
+Each account can have a monthly budget per spending category, such as Eating out 200.00. The
+**Budgets** card under Spending by category shows this month's spending against each one with a
+progress bar, what is left, and **Change** and **Remove**. Spending is what the category chart counts:
+the customer's own picks, or the category worked out from each payment's type. When a category reaches
+80% of its budget the customer gets a `BUDGET_NEARLY_USED` email and notification, and when it goes over,
+`BUDGET_PASSED`; each once a month, sent even with transaction emails turned off (they were asked for).
+Changing a budget's amount lets them be sent again that month. Budgets are checked after every payment
+out (at the same moments as spending alerts) and when a payment is moved into another category. Nothing
+is ever stopped. The account's owner and staff can set them.
+
+API: `GET /api/accounts/{id}/budgets`, `PUT /api/accounts/{id}/budgets/{category}` with `{"amount"}`, and
+`DELETE /api/accounts/{id}/budgets/{category}`.
+
 ### Savings goals
 
 A savings account can have one goal: what it is for ("Holiday", up to 40 characters), an amount and,

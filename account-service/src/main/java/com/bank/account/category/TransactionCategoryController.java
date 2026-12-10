@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class TransactionCategoryController {
 
     private final TransactionCategories categories;
+    private final CategoryBudgets budgets;
 
     /** Money out per category in one month, this month unless month=YYYY-MM says otherwise. */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
@@ -35,13 +36,17 @@ public class TransactionCategoryController {
     @PutMapping("/transactions/{transactionId}/category")
     public CategoryView set(@PathVariable Long id, @PathVariable Long transactionId,
             @Valid @RequestBody SetCategory request) {
-        return categories.set(id, transactionId, request.category());
+        CategoryView changed = categories.set(id, transactionId, request.category());
+        budgets.check(id); // moving a payment into a category can take its budget over
+        return changed;
     }
 
     /** Back to the category the entry's type gives it. */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
     @DeleteMapping("/transactions/{transactionId}/category")
     public CategoryView reset(@PathVariable Long id, @PathVariable Long transactionId) {
-        return categories.reset(id, transactionId);
+        CategoryView changed = categories.reset(id, transactionId);
+        budgets.check(id);
+        return changed;
     }
 }

@@ -49,7 +49,8 @@ class SecurityConfig {
                 // Money requests: only customers ask, pay, decline and cancel; staff can read them.
                 // MoneyRequestService keeps customers to the requests they sent or were sent.
                 .requestMatchers(HttpMethod.GET, "/api/money-requests").hasAnyRole(ServiceSecurity.PEOPLE)
-                .requestMatchers(HttpMethod.POST, "/api/money-requests", "/api/money-requests/*/pay",
+                .requestMatchers(HttpMethod.POST, "/api/money-requests", "/api/money-requests/split",
+                        "/api/money-requests/*/pay",
                         "/api/money-requests/*/decline", "/api/money-requests/*/cancel").hasRole("CUSTOMER")
                 // Payees: customers and staff both save, list and remove them. PayeeService checks
                 // that a customer only touches their own.

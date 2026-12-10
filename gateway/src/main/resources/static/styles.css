@@ -715,3 +715,13 @@ textarea { resize: vertical; min-height: 96px; }
 .txn-search { margin-bottom: 10px; }
 .txn-search summary { padding: 4px 0 8px; font-weight: 600; cursor: pointer; color: var(--accent); }
 .txn-search .money-form label { flex: 1 1 150px; }
+
+/* Split a bill */
+.split-fieldset { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; display: grid; gap: 8px; }
+.split-fieldset legend { padding: 0 4px; font-weight: 600; }
+#split-people { display: grid; gap: 6px; }
+.split-person { display: flex; gap: 8px; align-items: center; }
+.split-person input { flex: 1; }
+#split-add { justify-self: start; }
+.checkbox-row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.checkbox-row input { width: auto; margin: 0; }

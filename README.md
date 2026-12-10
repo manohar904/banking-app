@@ -463,6 +463,21 @@ requests waiting at once. Staff can see a customer's requests but not act on the
 asks; `/{id}/pay`, `/{id}/decline` and `/{id}/cancel`. Events (`MONEY_REQUESTED` and so on) name them
 `request-<id>` and keep the note out.
 
+### Splitting a bill
+
+**Split a bill** beside Request money shares a bill equally: the customer enters the total, the account
+numbers of up to 10 people (saved payees are offered as they type), whether their own share is
+included, and a note. Each person gets an ordinary money request for their share, which they pay or
+decline as above; the dialog shows each share before sending. Shares are whole cents: with the asker
+included, the asker's own share takes any odd cents; without, the first people named pay a cent more.
+All the requests are made together or not at all (an unknown number, one of the asker's own accounts,
+the same number twice, or going over the 20 waiting requests refuses the whole split). The requests
+share a `split_id`, so "You asked" marks them "Split bill · 1 of 3 paid".
+
+API: `POST /api/money-requests/split` with `{"toAccountId", "total", "includeMe", "accountNumbers",
+"note"}` answers with the `splitId`, `yourShare` and the requests made. A `BILL_SPLIT` event goes to the
+audit log; each request sends its own `MONEY_REQUESTED`.
+
 ### Help
 
 Everyone has a **Help** button. Customers see answers to common questions and can ask the bank their

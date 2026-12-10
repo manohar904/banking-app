@@ -1,5 +1,6 @@
 package com.bank.account;
 
+import com.bank.account.category.TransactionCategories;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.CreateAccountRequest;
 import com.bank.account.dto.MoneyRequest;
@@ -49,6 +50,7 @@ public class AccountController {
     private final AccountStatements accountStatements;
     private final SavingsInterest savingsInterest;
     private final TransactionSearch transactionSearch;
+    private final TransactionCategories categories;
 
     @PostMapping
     public ResponseEntity<AccountResponse> create(@Valid @RequestBody CreateAccountRequest request) {
@@ -130,10 +132,10 @@ public class AccountController {
             @PageableDefault(sort = "id", direction = Sort.Direction.DESC) Pageable pageable) {
         var filter = new TransactionSearch.Filter(direction, types, from, to, minAmount, maxAmount, accountNumbers);
         if (filter.isEmpty()) {
-            return new PagedModel<>(accountService.listTransactions(id, pageable));
+            return new PagedModel<>(categories.withCategories(accountService.listTransactions(id, pageable)));
         }
         accountService.get(id); // an unknown account is a 404, not an empty result
-        return new PagedModel<>(transactionSearch.search(id, filter, pageable));
+        return new PagedModel<>(categories.withCategories(transactionSearch.search(id, filter, pageable)));
     }
 
     /** Money in and out for each of the last months (12 unless months= says otherwise), oldest first. */

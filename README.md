@@ -383,6 +383,23 @@ job sees it; existing ones were given the first of next month when this was adde
 over the first of a month, the missing months are paid one per run. Each payment sends a transaction
 email, and the account page shows the rate and the next payment day. Checking accounts earn nothing.
 
+### Spending categories
+
+Each payment out of an account (withdrawals, transfers out, loan repayments and card payments) has a
+category: Groceries, Bills, Transport, Eating out, Shopping, Entertainment, Health, Home, Travel, Cash,
+Savings, Loans and cards, Gifts or Other. Until the customer picks one, the category comes from the
+payment's type: loan and card repayments are *Loans and cards*, withdrawals *Cash*, transfers to the
+customer's own accounts *Savings*, and anything else is *Not sorted*. Under **Transactions** each payment
+out has a small button with its category; it opens a form to pick another, or **Reset** to go back to
+the worked-out one. **Spending by category** on the account page shows a month's money out per
+category, biggest first, with a month picker, a hover tooltip (share and number of payments) and a
+table view. The ledger itself is never changed: picks are kept in `transaction_categories`. The
+account's owner and staff can set them. No events are recorded for them.
+
+API: `GET /api/accounts/{id}/categories?month=YYYY-MM` (this month when left out),
+`PUT /api/accounts/{id}/transactions/{transactionId}/category` with `{"category"}` and
+`DELETE` on the same path. Transaction lists and searches carry each payment out's `category`.
+
 ### Savings goals
 
 A savings account can have one goal: what it is for ("Holiday", up to 40 characters), an amount and,

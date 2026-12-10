@@ -324,7 +324,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, categories] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -332,11 +332,14 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/summary?months=12`).catch(() => null),
       api(`/api/accounts/${id}/goal`).catch(() => undefined),
       api(`/api/accounts/${id}/spending-alert`).catch(() => undefined),
+      api(`/api/accounts/${id}/categories`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
     state.goal = goal; // null: no goal; undefined: it could not be loaded
     state.spendingAlert = spendingAlert; // the same
+    state.categories = categories; // undefined: could not be loaded
+    state.categoriesMonth = null; // this month
     state.loan = null;
     state.card = null;
     state.allowance = allowance;
@@ -862,7 +865,8 @@ function accountPanel() {
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
         el("span", { class: `txn-icon ${isCredit ? "txn-in" : "txn-out"}`, "aria-hidden": "true" }, isCredit ? "↓" : "↑"),
-        entryLabel(entry))),
+        entryLabel(entry)),
+        entry.category ? categoryChip(account, entry) : null),
       el("td", { class: `right number${isCredit ? " credit" : ""}` },
         `${isCredit ? "+" : "−"}${moneyFormat.format(entry.amount)}`),
       el("td", { class: "right number" }, moneyFormat.format(entry.balanceAfter)));
@@ -895,6 +899,7 @@ function accountPanel() {
     amountError,
     allowance ? el("p", { class: "muted allowance" }, allowanceText(allowance)) : null,
     spendingSummary(state.summary),
+    categorySection(account, state.categories),
     spendingAlertSection(account, state.spendingAlert),
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
@@ -1050,6 +1055,141 @@ function statementMonths(openedAt) {
     months.push({ value, text: months.length === 0 ? `${label.format(date)} (so far)` : label.format(date) });
   }
   return months;
+}
+
+/* ---------- Spending categories ---------- */
+
+const CATEGORY_LABELS = {
+  GROCERIES: "Groceries",
+  BILLS: "Bills",
+  TRANSPORT: "Transport",
+  EATING_OUT: "Eating out",
+  SHOPPING: "Shopping",
+  ENTERTAINMENT: "Entertainment",
+  HEALTH: "Health",
+  HOME: "Home",
+  TRAVEL: "Travel",
+  CASH: "Cash",
+  SAVINGS: "Savings",
+  LOANS_AND_CARDS: "Loans and cards",
+  GIFTS: "Gifts",
+  OTHER: "Other",
+  UNSORTED: "Not sorted",
+};
+
+/** The small button under a payment out that shows its category and changes it. */
+function categoryChip(account, entry) {
+  const label = CATEGORY_LABELS[entry.category] ?? entry.category;
+  return el("button", {
+    type: "button",
+    class: `category-chip${entry.category === "UNSORTED" ? " category-unsorted" : ""}`,
+    "aria-label": `Category: ${label}. Change it`,
+    onclick: () => openCategoryDialog(account, entry),
+  }, entry.category === "UNSORTED" ? "Pick a category" : label);
+}
+
+let categoryEntry = null;
+
+function openCategoryDialog(account, entry) {
+  categoryEntry = { account, entry };
+  const form = $("category-form");
+  form.reset();
+  showFormError(form, null);
+  form.elements.category.replaceChildren(...Object.entries(CATEGORY_LABELS)
+    .filter(([value]) => value !== "UNSORTED")
+    .map(([value, text]) => el("option", { value, selected: value === entry.category ? "" : null }, text)));
+  $("category-entry").textContent =
+    `${entryLabel(entry)}, ${moneyFormat.format(entry.amount)} on ${dateFormat.format(new Date(entry.createdAt))}`;
+  $("category-dialog").showModal();
+}
+
+/** Reloads the open account's entries and this month's breakdown after a category changed. */
+async function refreshCategories(account) {
+  const month = state.categoriesMonth;
+  await selectAccount(account.id, state.transactionPage ?? 0);
+  if (month) await loadCategoryMonth(account, month);
+}
+
+async function loadCategoryMonth(account, month) {
+  const version = selectionVersion;
+  let data;
+  try {
+    data = await api(`/api/accounts/${account.id}/categories?month=${month}`);
+  } catch {
+    data = undefined;
+  }
+  if (version !== selectionVersion || state.account?.id !== account.id) return;
+  state.categories = data;
+  state.categoriesMonth = month;
+  renderDetail();
+}
+
+/** Money out per category in one month: a ranked bar list, one series, so no legend. */
+function categorySection(account, data) {
+  if (data === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const months = statementMonths(account.createdAt);
+  const picker = el("select", { class: "category-month", "aria-label": "Month", onchange: () => loadCategoryMonth(account, picker.value) },
+    ...months.map((option) => el("option", { value: option.value, selected: option.value === data.month ? "" : null }, option.text)));
+  const head = el("div", { class: "goal-head" }, el("h3", {}, "Spending by category"), picker);
+  if (!data.categories.length) {
+    return el("div", { class: "spaced-top" }, head,
+      el("p", { class: "empty" }, "No money went out this month. Payments out will be grouped here."));
+  }
+  const top = Math.max(...data.categories.map((row) => Number(row.amount)));
+  const total = Number(data.total);
+  const list = el("div", { class: "category-chart" });
+  const tooltip = el("div", { class: "chart-tooltip", role: "status", hidden: "" });
+  const rows = data.categories.map((row) => {
+    const label = CATEGORY_LABELS[row.category] ?? row.category;
+    const share = total > 0 ? Math.round((Number(row.amount) / total) * 100) : 0;
+    // Set through the style property: the page's content security policy blocks style attributes.
+    const bar = el("span", { class: "category-bar bar-out" });
+    bar.style.width = `${Math.max(1, (Number(row.amount) / top) * 100)}%`;
+    const line = el("div", { class: "category-row", tabindex: "0",
+      "aria-label": `${label}: ${moneyFormat.format(row.amount)}, ${share}% of money out, ${row.payments} ${row.payments === 1 ? "payment" : "payments"}` },
+      el("span", { class: "category-name" }, label),
+      el("span", { class: "category-track" }, bar),
+      el("span", { class: "money category-amount" }, moneyFormat.format(row.amount)));
+    const show = () => {
+      tooltip.replaceChildren(
+        el("strong", {}, label),
+        el("div", { class: "chart-row" }, el("span", {}, "Spent"), moneyFormat.format(row.amount)),
+        el("div", { class: "chart-row" }, el("span", {}, "Share of money out"), `${share}%`),
+        el("div", { class: "chart-row" }, el("span", {}, "Payments"), String(row.payments)));
+      tooltip.hidden = false;
+      // Past the end of the bar: the bars are ranked, so the ones below are shorter and nothing is
+      // covered. The longest bars leave no room, so there it sits before the bar's end instead.
+      const end = line.offsetLeft + line.querySelector(".category-track").offsetLeft + bar.offsetWidth;
+      const right = end + 8;
+      tooltip.style.left = `${right + tooltip.offsetWidth <= list.clientWidth ? right : Math.max(0, end - 8 - tooltip.offsetWidth)}px`;
+      tooltip.style.top = `${line.offsetTop}px`;
+    };
+    const hide = () => { tooltip.hidden = true; };
+    line.addEventListener("pointerenter", show);
+    line.addEventListener("pointerleave", hide);
+    line.addEventListener("focus", show);
+    line.addEventListener("blur", hide);
+    return line;
+  });
+  list.append(...rows, tooltip);
+  const unsorted = data.categories.find((row) => row.category === "UNSORTED");
+  const table = el("details", { class: "chart-table" },
+    el("summary", {}, "Show as a table"),
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "Category"),
+        el("th", { scope: "col", class: "right" }, "Payments"),
+        el("th", { scope: "col", class: "right" }, "Share"),
+        el("th", { scope: "col", class: "right" }, "Spent"))),
+      el("tbody", {}, ...data.categories.map((row) => el("tr", {},
+        el("td", {}, CATEGORY_LABELS[row.category] ?? row.category),
+        el("td", { class: "right number" }, String(row.payments)),
+        el("td", { class: "right number" }, `${total > 0 ? Math.round((Number(row.amount) / total) * 100) : 0}%`),
+        el("td", { class: "right number" }, moneyFormat.format(row.amount))))))));
+  return el("div", { class: "spaced-top" }, head,
+    el("p", { class: "muted" }, `${moneyFormat.format(data.total)} went out in ${monthLabel(data.month, "long")}.`
+      + (unsorted ? " Pick a category for each payment under Transactions to sort the rest." : "")),
+    list, table);
 }
 
 /* ---------- Money in and out chart ---------- */
@@ -3140,6 +3280,29 @@ $("payee-form").onsubmit = (event) => {
     });
     toast("Payee saved.");
     await refreshPayees();
+  });
+};
+
+$("category-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { account, entry } = categoryEntry;
+  submitDialog($("category-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/transactions/${entry.id}/category`, {
+      method: "PUT", body: { category: form.elements.category.value },
+    });
+    toast("Category saved.");
+    await refreshCategories(account);
+  });
+};
+
+$("category-reset").onclick = () => {
+  const form = $("category-form");
+  const { account, entry } = categoryEntry;
+  submitDialog($("category-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/transactions/${entry.id}/category`, { method: "DELETE" });
+    toast("Category reset.");
+    await refreshCategories(account);
   });
 };
 

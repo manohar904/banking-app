@@ -749,6 +749,29 @@ To recover on a new computer: set up the project and `.env` (with the same `BACK
 and `BACKUP_OFFSITE_DIR` pointing at the synced folder), start the stack, `fetch` the newest copy, then
 `verify` it and put it back with `scripts/restore-backup.sh`.
 
+### Restore drill
+
+Every 30 days (`BACKUP_DRILL_DAYS`), once that day's backup has its copy off this computer, the backup
+service does what recovering on a new computer would: it opens the newest encrypted copy in
+`BACKUP_OFFSITE_DIR` with `BACKUP_ENCRYPTION_PASSWORD`, checks every dump against its checksum,
+restores each database into a scratch database (`bank_drill_check`) and checks that all its tables came
+back with rows in them. Nothing is kept and the bank is not touched. A failed drill is tried again the
+next day. The first one runs on the first day after it is turned on.
+
+The alert `BackupRestoreDrillFailed` fires when the latest drill failed (a damaged copy, a changed
+password, a dump that won't restore), and `BackupRestoreDrillTooOld` when none has passed for 35 days.
+The metrics are `bank_backup_drill_last_run_success` and `bank_backup_drill_last_success_timestamp_seconds`.
+To run one now:
+
+```
+docker compose exec backup sh /backup.sh drill             # the newest copy
+docker compose exec backup sh /backup.sh drill bank-backup-2026-11-18_020000.tar.gpg   # a given one
+```
+
+Alerts only fire while the stack is running: if Docker or the computer is off, nothing is backed up and
+nothing tells you. When the stack starts again, a backup is taken straight away if the newest is over a
+day old.
+
 ## Real domain
 
 The bank can be reached on a domain you own, such as `https://bank.example.com`, through a

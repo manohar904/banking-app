@@ -8,6 +8,7 @@
 #   docker compose exec backup sh /backup.sh offsite [NAME]  copy one off this computer now (newest by default)
 #   docker compose exec backup sh /backup.sh offsite-list    show the copies kept off this computer
 #   docker compose exec backup sh /backup.sh fetch FILE      bring a copy back from there into the backups
+#   docker compose exec backup sh /backup.sh drill [FILE]    restore drill: test-restore a copy from off this computer
 #   sh scripts/restore-backup.sh NAME                        put one back (stops the bank meanwhile)
 set -eu
 export PGOPTIONS="-c client_min_messages=warning"
@@ -17,6 +18,10 @@ keep="${BACKUP_KEEP:-7}"
 at="${BACKUP_TIME:-02:00}"
 metrics=/tmp/metrics.prom
 check_db=bank_restore_check
+drill_db=bank_drill_check
+# The restore drill: every so many days, the newest encrypted copy off this computer is opened and
+# restored into a scratch database, as it would be after losing this computer.
+drill_days="${BACKUP_DRILL_DAYS:-30}"
 # Encrypted copies of each backup go here, if it is set: a folder off this computer's disk, such as
 # OneDrive. Nothing is ever written there unencrypted.
 offsite=/offsite
@@ -31,7 +36,7 @@ q() { psql -X -q -v ON_ERROR_STOP=1 -d "${2:-postgres}" -tAc "$1"; }
 # Every database except PostgreSQL's own and the ones this script creates while restoring.
 databases() {
   q "select datname from pg_database
-     where not datistemplate and datname <> 'postgres' and datname <> '$check_db'
+     where not datistemplate and datname <> 'postgres' and datname <> '$check_db' and datname <> '$drill_db'
        and datname not like '%\_\_restoring' and datname not like '%\_before\_restore'
      order by 1"
 }
@@ -192,6 +197,57 @@ fetch() {
   log "Brought back $name. Test it with: sh /backup.sh verify $name"
 }
 
+# The restore drill: what would happen after losing this computer, without touching the bank. Opens the
+# newest encrypted copy off this computer (or FILE) with BACKUP_ENCRYPTION_PASSWORD, checks every dump
+# against its checksum, restores each one into a scratch database and checks all its tables came back
+# with rows in them (tables with no rows at all fail it). Nothing is kept: the scratch database and the opened copy are removed either way.
+# The result goes to $dir/.drill_* for the metrics; see BackupRestoreDrillFailed in alerts.yml.
+drill() {
+  date +%s > "$dir/.drill_last_attempt"
+  echo 0 > "$dir/.drill_last_result"
+  offsite_enabled || die "Copies off this computer are not set up, so there is nothing to drill. See README.md, \"Backups\"."
+  file="${1:-$(offsite_copies | tail -n 1)}"
+  [ -n "$file" ] || die "There is no copy off this computer yet."
+  case "$file" in /*) ;; *) file="$offsite/$file" ;; esac
+  [ -f "$file" ] || die "No copy at $file"
+  mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
+  name=$(basename "$file" .tar.gpg); name=${name#bank-backup-}
+  work=/tmp/drill
+  rm -rf "$work"; mkdir -p "$work"
+  trap 'rm -rf "$work"; q "drop database if exists $drill_db" >/dev/null 2>&1 || true' EXIT
+  started=$(date +%s)
+
+  decrypt "$file" | tar -C "$work" -xf - || die "drill: could not open $(basename "$file"): it is damaged, or BACKUP_ENCRYPTION_PASSWORD is not the one it was made with"
+  [ -f "$work/$name/SHA256SUMS" ] || die "drill: $(basename "$file") does not hold a backup called $name"
+  (cd "$work/$name" && sha256sum -c -s SHA256SUMS) || die "drill: $name does not match its checksums"
+
+  total_rows=0
+  for f in "$work/$name"/*.dump; do
+    db=$(basename "$f" .dump)
+    q "drop database if exists $drill_db"
+    q "create database $drill_db"
+    pg_restore --exit-on-error --no-owner -d "$drill_db" "$f" || die "drill: $db from $name could not be restored"
+    expected=$(pg_restore --list "$f" | awk '$4 == "TABLE" && $5 != "DATA"' | wc -l)
+    found=$(q "select count(*) from pg_tables where schemaname not in ('pg_catalog', 'information_schema')" "$drill_db")
+    [ "$expected" -eq "$found" ] || die "drill: $db has $expected tables in the copy but $found after restoring"
+    rows=$(q "select coalesce(sum((xpath('/row/n/text()',
+                query_to_xml(format('select count(*) as n from %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint), 0)
+              from pg_tables where schemaname not in ('pg_catalog', 'information_schema')" "$drill_db")
+    # Tables with not one row between them would mean the data was lost, even if the layout came back.
+    [ "$found" -eq 0 ] || [ "$rows" -gt 0 ] || die "drill: $db from $name came back with its tables but no rows"
+    total_rows=$((total_rows + rows))
+    log "drill: $db restored from the copy off this computer, $found tables, $rows rows"
+  done
+
+  q "drop database $drill_db"
+  rm -rf "$work"
+  trap - EXIT
+  date +%s > "$dir/.drill_last_success"
+  echo "$name" > "$dir/.drill_last_copy"
+  echo 1 > "$dir/.drill_last_result"
+  log "drill: passed. $name was opened, checked and restored ($total_rows rows) in $(( $(date +%s) - started ))s."
+}
+
 # Puts a backup back. Every database is first restored under a temporary name; only when all of them
 # worked are they swapped in. The databases they replace are kept as <name>_before_restore.
 restore() {
@@ -264,6 +320,12 @@ bank_backup_offsite_enabled $(offsite_enabled >/dev/null 2>&1 && echo 1 || echo 
 # HELP bank_backup_offsite_last_success_timestamp_seconds When the newest copy off this computer was written and read back (0 if none).
 # TYPE bank_backup_offsite_last_success_timestamp_seconds gauge
 bank_backup_offsite_last_success_timestamp_seconds $(cat "$dir/.offsite_last_success" 2>/dev/null || echo 0)
+# HELP bank_backup_drill_last_success_timestamp_seconds When a copy off this computer was last opened and restored by the restore drill (0 if never).
+# TYPE bank_backup_drill_last_success_timestamp_seconds gauge
+bank_backup_drill_last_success_timestamp_seconds $(cat "$dir/.drill_last_success" 2>/dev/null || echo 0)
+# HELP bank_backup_drill_last_run_success Whether the latest restore drill passed (1 until one has run).
+# TYPE bank_backup_drill_last_run_success gauge
+bank_backup_drill_last_run_success $(cat "$dir/.drill_last_result" 2>/dev/null || echo 1)
 # HELP bank_backup_count Verified backups kept.
 # TYPE bank_backup_count gauge
 bank_backup_count $(verified_backups | wc -l)
@@ -314,6 +376,16 @@ schedule() {
       last_try=$now
       sh /backup.sh now || log "Backup failed. Trying again in $((retry_seconds / 60)) minutes."
     fi
+    # The restore drill: every $drill_days days, once today's backup has its copy off this computer. A
+    # failed drill is tried again the next day, not every minute.
+    if offsite_enabled >/dev/null 2>&1 && [ "$done_today" = true ] && [ -n "$(offsite_copies)" ]; then
+      last_drill=$(cat "$dir/.drill_last_success" 2>/dev/null || echo 0)
+      last_attempt=$(cat "$dir/.drill_last_attempt" 2>/dev/null || echo 0)
+      if [ $((now - last_drill)) -ge $((drill_days * 86400)) ] && [ $((now - last_attempt)) -ge 86400 ]; then
+        log "Restore drill due (every $drill_days days)."
+        sh /backup.sh drill || log "ERROR: the restore drill failed. See the lines above; it is tried again tomorrow."
+      fi
+    fi
     # Also picks up backups taken or removed by hand.
     write_metrics
     sleep 60 & wait $!
@@ -333,6 +405,7 @@ case "${1:-}" in
   offsite) shift; offsite_enabled || die "Copies off this computer are not set up. See README.md, \"Backups\"."; offsite_copy "${1:-}" ;;
   offsite-list) offsite_copies ;;
   fetch) shift; fetch "${1:-}" ;;
+  drill) shift; drill "${1:-}" ;;
   http) http ;;
-  *) sed -n '2,8p' "$0"; exit 2 ;;
+  *) sed -n '2,12p' "$0"; exit 2 ;;
 esac

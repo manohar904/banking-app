@@ -246,6 +246,22 @@
     </form>
   </dialog>
 
+  <dialog id="category-dialog">
+    <form id="category-form" method="dialog" novalidate>
+      <h2>Pick a category</h2>
+      <p class="muted" id="category-entry"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Category
+        <select name="category"></select>
+      </label>
+      <div class="actions">
+        <button type="button" id="category-reset" title="Go back to the category worked out for this payment">Reset</button>
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="goal-dialog">
     <form id="goal-form" method="dialog" novalidate>
       <h2 data-goal-title>Set a savings goal</h2>

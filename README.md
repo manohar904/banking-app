@@ -383,6 +383,18 @@ job sees it; existing ones were given the first of next month when this was adde
 over the first of a month, the missing months are paid one per run. Each payment sends a transaction
 email, and the account page shows the rate and the next payment day. Checking accounts earn nothing.
 
+### Account nicknames
+
+Any account can be given a name of up to 30 characters, such as "Bills" or "Rainy day". On the account's
+page, **Name this account** (or **Rename**) opens a form; leaving it empty or pressing **Remove name**
+takes the name away. The name then shows instead of the account type in the account list, the account's
+heading, every account picker (transfers, loans, cards, scheduled payments, money requests), transfers
+between the customer's own accounts in the history, and the "Who" box of the transaction search. The
+account's owner and staff can set one. The name stays out of events, like other free text.
+
+API: `PUT /api/accounts/{id}/nickname` with `{"nickname"}` and `DELETE /api/accounts/{id}/nickname`;
+both answer with the account, whose `nickname` is null when it has none.
+
 ### Savings goals
 
 A savings account can have one goal: what it is for ("Holiday", up to 40 characters), an amount and,

@@ -246,6 +246,23 @@
     </form>
   </dialog>
 
+  <dialog id="nickname-dialog">
+    <form id="nickname-form" method="dialog" novalidate>
+      <h2>Name this account</h2>
+      <p class="muted">Give the account a name you'll recognise, such as Bills or Rainy day. Only you and the bank's staff see it.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Name
+        <input name="nickname" maxlength="30" autocomplete="off" placeholder="For example, Bills">
+        <span class="field-error" data-error-for="nickname"></span>
+      </label>
+      <div class="actions">
+        <button type="button" id="nickname-remove">Remove name</button>
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="goal-dialog">
     <form id="goal-form" method="dialog" novalidate>
       <h2 data-goal-title>Set a savings goal</h2>

@@ -81,6 +81,16 @@ public class AccountService {
         return accounts.map(AccountResponse::from);
     }
 
+    /** Gives the account a name, or removes it with null. The name stays out of events, like other free text. */
+    public AccountResponse rename(Long id, String nickname) {
+        Account account = findAccount(id);
+        account.nickname(nickname);
+        Account saved = accountRepository.saveAndFlush(account);
+        events.record(saved.getNickname() == null ? "ACCOUNT_NICKNAME_REMOVED" : "ACCOUNT_NICKNAME_SET", saved.getId(),
+                Map.of("customerId", saved.getCustomerId()));
+        return AccountResponse.from(saved);
+    }
+
     public AccountResponse deposit(Long id, BigDecimal amount) {
         Account account = findAccount(id);
         account.deposit(amount);

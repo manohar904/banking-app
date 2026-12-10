@@ -93,6 +93,7 @@ class RoundUpsIntegrationTest {
         mockMvc.perform(asCustomer(customer, get("/api/accounts/{id}/transactions", checking)))
                 .andExpect(jsonPath("$.content[2].type").value("ROUND_UP_OUT"))
                 .andExpect(jsonPath("$.content[2].amount").value(0.50))
+                .andExpect(jsonPath("$.content[2].category").value("SAVINGS"))
                 .andExpect(jsonPath("$.content[2].counterpartyAccountNumber").value(numberOf(savings)));
         mockMvc.perform(asCustomer(customer, get("/api/accounts/{id}/transactions?direction=IN", savings)))
                 .andExpect(jsonPath("$.page.totalElements").value(3))

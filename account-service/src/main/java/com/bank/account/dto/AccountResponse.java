@@ -8,7 +8,8 @@ import java.time.LocalDate;
 
 /**
  * nextInterestOn is a savings account's next interest payment (empty until the interest job first sees
- * a new account). annualInterestRate is only filled in when one account is read.
+ * a new account). annualInterestRate is only filled in when one account is read. nickname is the name the
+ * customer gave the account, or null.
  */
 public record AccountResponse(
         Long id,
@@ -19,7 +20,8 @@ public record AccountResponse(
         Instant createdAt,
         Instant updatedAt,
         LocalDate nextInterestOn,
-        BigDecimal annualInterestRate) {
+        BigDecimal annualInterestRate,
+        String nickname) {
 
     public static AccountResponse from(Account account) {
         return new AccountResponse(
@@ -31,11 +33,12 @@ public record AccountResponse(
                 account.getCreatedAt(),
                 account.getUpdatedAt(),
                 account.getNextInterestOn(),
-                null);
+                null,
+                account.getNickname());
     }
 
     public AccountResponse withAnnualInterestRate(BigDecimal rate) {
         return new AccountResponse(id, accountNumber, type, balance, customerId, createdAt, updatedAt, nextInterestOn,
-                rate);
+                rate, nickname);
     }
 }

@@ -368,6 +368,13 @@ body.customer-view .layout { grid-template-columns: minmax(0, 1fr); max-width: 8
 /* A spending alert reuses the goal's card and bar: checking colours, and red once over the amount. */
 .spend-bar span { background: var(--card-checking); }
 .spend-bar-over span { background: var(--negative); }
+/* Regular payments found from an account's history, one row each. */
+.recurring-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.recurring-item {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 0; border-top: 1px solid var(--border);
+}
+.recurring-item p { margin: 2px 0 0; }
 
 .money-form {
   display: flex;

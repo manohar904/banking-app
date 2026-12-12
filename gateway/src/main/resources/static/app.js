@@ -63,7 +63,7 @@ class ApiError extends Error {
 const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit", "sentToday", "remainingToday",
   "principal", "monthlyPayment", "remainingPrincipal", "nextPaymentAmount", "totalRepayable", "totalInterest",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
-  "targetAmount", "remaining", "perMonth"]);
+  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -329,7 +329,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -340,6 +340,7 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/round-up`).catch(() => undefined),
       api(`/api/accounts/${id}/categories`).catch(() => undefined),
       api(`/api/accounts/${id}/budgets`).catch(() => undefined),
+      api(`/api/accounts/${id}/recurring`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -349,6 +350,7 @@ async function selectAccount(id, transactionPage = 0) {
     state.categories = categories; // undefined: could not be loaded
     state.categoriesMonth = null; // this month
     state.budgets = budgets; // undefined: could not be loaded
+    state.recurring = recurring; // the same
     state.loan = null;
     state.card = null;
     state.allowance = allowance;
@@ -900,6 +902,36 @@ function confirmRemoveRoundUp(account) {
     }, "Turn off");
 }
 
+/* ---------- Regular payments ---------- */
+
+/**
+ * Payments the account sends again and again to the same place, found from its history, with a way to turn
+ * one into a scheduled payment. Shown only when there are some.
+ */
+function recurringSection(account, recurring) {
+  if (!recurring?.length) return null;
+  const items = recurring.map((found) => {
+    const amounts = Number(found.lowestAmount) === Number(found.highestAmount)
+      ? moneyFormat.format(found.typicalAmount)
+      : `about ${moneyFormat.format(found.typicalAmount)} (${moneyFormat.format(found.lowestAmount)} to ${moneyFormat.format(found.highestAmount)})`;
+    return el("li", { class: "recurring-item" },
+      el("div", {},
+        el("strong", {}, otherAccountText(found.toAccountNumber)),
+        el("p", { class: "muted" },
+          `${amounts} every ${found.every === "WEEK" ? "week" : "month"}, paid ${found.times} times. `
+          + `Last paid ${formatDay(found.lastPaidOn)}, next expected around ${formatDay(found.nextExpectedOn)}.`)),
+      found.scheduled
+        ? el("span", { class: "badge badge-money" }, "Scheduled")
+        : found.every === "MONTH"
+          ? el("button", { type: "button", onclick: () => openScheduledDialog({ account, found }) }, "Schedule it")
+          : null);
+  });
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Regular payments")),
+    el("p", { class: "muted" }, "Found from this account's transfers. Schedule one so it is sent on time without you."),
+    el("ul", { class: "recurring-list" }, ...items));
+}
+
 /** Customers have a daily limit on the transfers they send themselves; staff transfers have none. */
 function allowanceText({ dailyLimit, remainingToday }) {
   const remaining = moneyFormat.format(remainingToday);
@@ -1009,6 +1041,7 @@ function accountPanel() {
     budgetSection(account, state.budgets),
     spendingAlertSection(account, state.spendingAlert),
     account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
+    recurringSection(account, state.recurring),
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
     transactionSearchForm(account),
@@ -2674,7 +2707,11 @@ function scheduledSection() {
   ];
 }
 
-function openScheduledDialog() {
+/**
+ * prefill is { account, found } when a regular payment is being turned into a scheduled one. Used as a click
+ * handler too, so anything without found (such as the click event) means an empty form.
+ */
+function openScheduledDialog(prefill = null) {
   const form = $("scheduled-form");
   form.reset();
   showFormError(form, null);
@@ -2683,6 +2720,13 @@ function openScheduledDialog() {
     el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   const picker = payeePicker(form.elements.toAccountNumber);
   $("scheduled-payee").replaceChildren(...(picker ? [picker] : []));
+  if (prefill?.found) {
+    const { account, found } = prefill;
+    form.elements.fromAccountId.value = String(account.id);
+    form.elements.toAccountNumber.value = found.toAccountNumber;
+    form.elements.amount.value = found.typicalAmount;
+    form.elements.dayOfMonth.value = String(Math.min(28, Number(found.lastPaidOn.slice(8, 10))));
+  }
   $("scheduled-dialog-message").textContent =
     "Sent every month on the day you choose, counting towards the daily transfer limit. If there isn't enough money it is tried again for three days, then that month is skipped.";
   $("scheduled-dialog").showModal();

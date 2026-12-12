@@ -520,6 +520,19 @@ A customer can have 10 active payments. An account with an active one can't be d
 cancelled. The API is `/api/scheduled-payments` in `account-service`: `GET` lists (`customerId=` for staff),
 `POST` sets one up, `POST /{id}/cancel` cancels. The audit log names them `scheduled-<id>`.
 
+### Regular payments
+
+An account's page lists **Regular payments**: transfers it sends again and again to the same account, found
+from its transfers out over the last 13 months. A payment counts when it went at least 3 times, about a week
+(6 to 8 days) or about a month (25 to 35 days) apart each time, with every amount within 25% of the middle
+one (bills change a little), and the last one is less than two gaps ago (otherwise it has probably
+stopped). Several payments to one account on the same day count as one. Each shows the usual amount, when it
+was last paid and when the next is expected. A monthly one that isn't scheduled yet has **Schedule it**,
+which opens the monthly payment dialog filled in; one that is shows **Scheduled**.
+
+Nothing is stored: the list is worked out each time from the ledger, so it needs no job and no migration.
+The API is `GET /api/accounts/{id}/recurring` in `account-service`, for the account's owner and staff.
+
 ### Saved payees
 
 A customer (or staff, for them) can save accounts they pay often under a name, such as "Landlord", under

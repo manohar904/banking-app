@@ -484,6 +484,22 @@ API: `GET /api/accounts/{id}/goal` (204 when there is none), `PUT /api/accounts/
 `{"name", "targetAmount", "targetDate"}` (the date is optional and cannot be in the past), and
 `DELETE /api/accounts/{id}/goal`. Only savings accounts can have one.
 
+### Savings pots
+
+A savings account can have up to 10 **Pots**: named parts of its balance put aside for something, such as
+"Holiday", each with an optional target and a bar towards it. Money in a pot never leaves the account, so it
+still earns interest, but it can't be withdrawn or sent (by the customer, staff, scheduled payments or
+anything else) until it is taken out of the pot again. The balance card shows what is available and what is
+in pots. Removing a pot frees what was in it. Names are unique per account, ignoring case.
+
+`accounts.set_aside` holds the total in an account's pots, next to its balance, so every withdrawal checks it
+under the account's own optimistic lock; a database check keeps it within the balance. Moving money in or out
+of a pot is not a ledger entry, as the balance does not change; the audit log has `POT_CREATED`,
+`POT_MONEY_ADDED`, `POT_MONEY_TAKEN` and `POT_REMOVED`, naming them `pot-<id>` and keeping names out. The API
+is `/api/accounts/{id}/pots` in `account-service`, for the account's owner and staff: `GET` lists, `POST`
+makes one (`name`, `targetAmount`), `POST /{potId}/add` and `/{potId}/take` move an `amount`, `DELETE
+/{potId}` removes. Each answers with all the pots and the balance split. Migration V27.
+
 ### Spending alerts
 
 Any account can have one spending alert: an amount of money out per calendar month (in

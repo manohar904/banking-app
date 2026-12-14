@@ -63,7 +63,7 @@ class ApiError extends Error {
 const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit", "sentToday", "remainingToday",
   "principal", "monthlyPayment", "remainingPrincipal", "nextPaymentAmount", "totalRepayable", "totalInterest",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
-  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount"]);
+  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -329,7 +329,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -341,6 +341,8 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/categories`).catch(() => undefined),
       api(`/api/accounts/${id}/budgets`).catch(() => undefined),
       api(`/api/accounts/${id}/recurring`).catch(() => undefined),
+      state.accounts.find((known) => known.id === id)?.type === "SAVINGS"
+        ? api(`/api/accounts/${id}/pots`).catch(() => undefined) : undefined,
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -351,6 +353,7 @@ async function selectAccount(id, transactionPage = 0) {
     state.categoriesMonth = null; // this month
     state.budgets = budgets; // undefined: could not be loaded
     state.recurring = recurring; // the same
+    state.pots = pots; // the same, and for accounts other than savings
     state.loan = null;
     state.card = null;
     state.allowance = allowance;
@@ -735,6 +738,85 @@ function savingsGoalSection(account, goal) {
     detail);
 }
 
+/* ---------- Savings pots ---------- */
+
+/** The savings account's pots: money put aside inside it, each with what is in it and how close to its target. */
+function potsSection(account, pots) {
+  if (pots === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const items = pots.pots.map((pot) => {
+    let bar = null;
+    if (pot.percent != null) {
+      // Set through the style property: the page's content security policy blocks style attributes.
+      const fill = el("span");
+      fill.style.width = `${pot.percent}%`;
+      bar = el("div", {
+        class: `goal-bar${pot.percent >= 100 ? " goal-bar-done" : ""}`,
+        role: "progressbar",
+        "aria-label": `${pot.name}: ${pot.percent}% of its target`,
+        "aria-valuemin": "0",
+        "aria-valuemax": "100",
+        "aria-valuenow": String(pot.percent),
+      }, fill);
+    }
+    return el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", {}, pot.name),
+        el("div", { class: "button-row" },
+          el("button", { type: "button", onclick: () => openPotMoneyDialog(account, pot, "add") }, "Add"),
+          el("button", { type: "button", disabled: Number(pot.amount) <= 0, onclick: () => openPotMoneyDialog(account, pot, "take") }, "Take out"),
+          el("button", { type: "button", onclick: () => confirmRemovePot(account, pot) }, "Remove"))),
+      el("p", { class: "goal-amounts" },
+        el("span", { class: "money" }, moneyFormat.format(pot.amount)),
+        pot.targetAmount != null ? ` of ${moneyFormat.format(pot.targetAmount)} · ${pot.percent}%` : ""),
+      bar);
+  });
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Pots"),
+      el("button", { type: "button", disabled: pots.pots.length >= 10, onclick: () => openPotDialog(account) }, "New pot")),
+    el("p", { class: "muted" }, items.length
+      ? `Money in a pot stays in this account and earns interest, but can't be withdrawn or sent until you take it out. ${moneyFormat.format(pots.available)} is free to use.`
+      : "Put money aside for different things, such as a holiday or car repairs. It stays in this account and earns interest."),
+    items.length ? el("ul", { class: "pot-list" }, ...items) : null);
+}
+
+let potAccount = null;
+let potMove = null;
+
+function openPotDialog(account) {
+  potAccount = account;
+  const form = $("pot-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("pot-dialog").showModal();
+}
+
+function openPotMoneyDialog(account, pot, way) {
+  potMove = { account, pot, way };
+  const form = $("pot-money-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("pot-money-title").textContent = way === "add" ? `Add to ${pot.name}` : `Take out of ${pot.name}`;
+  $("pot-money-message").textContent = way === "add"
+    ? `${moneyFormat.format(state.pots.available)} of the balance is free to put in this pot.`
+    : `This pot has ${moneyFormat.format(pot.amount)}. What you take out can be used again straight away.`;
+  $("pot-money-dialog").showModal();
+}
+
+function confirmRemovePot(account, pot) {
+  openConfirm(`Remove the ${pot.name} pot?`,
+    Number(pot.amount) > 0
+      ? `The ${moneyFormat.format(pot.amount)} in it stays in the account and can be used again.`
+      : "The pot is empty, so nothing else changes.",
+    async () => {
+      await api(`/api/accounts/${account.id}/pots/${pot.id}`, { method: "DELETE" });
+      toast("Pot removed.");
+      await selectAccount(account.id);
+    }, "Remove");
+}
+
 let nicknameAccount = null;
 
 function openNicknameDialog(account) {
@@ -1018,9 +1100,14 @@ function accountPanel() {
         isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null)),
     el("div", { class: `balance-card balance-${account.type.toLowerCase()}` },
       el("p", { class: "balance-label" }, "Balance"),
-      el("p", { class: "balance money" }, moneyFormat.format(account.balance))),
+      el("p", { class: "balance money" }, moneyFormat.format(account.balance)),
+      Number(account.setAside) > 0
+        ? el("p", { class: "balance-label" },
+          `${moneyFormat.format(account.available)} available · ${moneyFormat.format(account.setAside)} in pots`)
+        : null),
     account.type === "SAVINGS" ? el("p", { class: "muted" }, savingsInterestText(account)) : null,
     account.type === "SAVINGS" ? savingsGoalSection(account, state.goal) : null,
+    account.type === "SAVINGS" ? potsSection(account, state.pots) : null,
     isStaff()
       ? el("form", {
           class: "money-form",
@@ -3740,6 +3827,36 @@ $("round-up-form").onsubmit = (event) => {
       body: { savingsAccountId: Number(form.elements.savingsAccountId.value), roundTo: Number(form.elements.roundTo.value) },
     });
     toast("Round-ups saved.");
+    await selectAccount(account.id);
+  });
+};
+
+$("pot-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = potAccount;
+  submitDialog($("pot-dialog"), form, async () => {
+    const target = form.elements.targetAmount.value.trim().replace(/,/g, "");
+    await api(`/api/accounts/${account.id}/pots`, {
+      method: "POST",
+      body: { name: form.elements.name.value.trim(), targetAmount: target || null },
+    });
+    toast("Pot made. Add money to it whenever you like.");
+    await selectAccount(account.id);
+  });
+};
+
+$("pot-money-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { account, pot, way } = potMove;
+  submitDialog($("pot-money-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/pots/${pot.id}/${way}`, {
+      method: "POST",
+      // As a string, so no cents are lost on the way.
+      body: { amount: form.elements.amount.value.trim().replace(/,/g, "") },
+    });
+    toast(way === "add" ? `Added to ${pot.name}.` : `Taken out of ${pot.name}.`);
     await selectAccount(account.id);
   });
 };

@@ -375,6 +375,9 @@ body.customer-view .layout { grid-template-columns: minmax(0, 1fr); max-width: 8
   padding: 10px 0; border-top: 1px solid var(--border);
 }
 .recurring-item p { margin: 2px 0 0; }
+/* Savings pots, one block each inside the Pots card. */
+.pot-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.pot { padding: 10px 0; border-top: 1px solid var(--border); }
 
 .money-form {
   display: flex;

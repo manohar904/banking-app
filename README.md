@@ -511,6 +511,18 @@ is ever stopped. The account's owner and staff can set them.
 API: `GET /api/accounts/{id}/budgets`, `PUT /api/accounts/{id}/budgets/{category}` with `{"amount"}`, and
 `DELETE /api/accounts/{id}/budgets/{category}`.
 
+### Staff dashboard
+
+Staff have a **Dashboard** tile on the welcome screen: the bank at a glance. **Needs looking at** shows open
+flagged payments, loan requests and help requests waiting (each with a word, not only colour, when there are
+some) and overdrawn accounts; **Held, lent and owed** shows customers, accounts (opened this month, joint), money
+in checking and savings accounts (and how much is in pots), what is still owed on loans and on cards. **The last
+14 days** lists money in and out over all accounts each day and how many transfers customers sent. Figures are
+worked out when the page is opened; **Refresh** reloads them.
+
+`GET /api/dashboard` in `account-service` (staff only) gives the account, loan, card and flag figures; the page
+gets the number of customers and waiting help requests from `customer-service`'s own lists.
+
 ### Suspicious activity flags
 
 Every transfer a customer sends (by hand, scheduled, or paying a money request) is checked against three

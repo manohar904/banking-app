@@ -234,7 +234,9 @@ async function openAuditLog(source = "accounts", page = 0) {
   state.findAccount = false;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
   state.flagBoard = null;
+  state.dashboard = null;
   const version = ++selectionVersion;
   let audit = { source, entries: { content: [], page: null }, actors: {} };
   let failure = null;
@@ -280,7 +282,9 @@ async function selectCustomer(id) {
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
   state.flagBoard = null;
+  state.dashboard = null;
   const version = ++selectionVersion;
   try {
     const [customer, accounts, loans, cards, scheduled, payees, moneyRequests] = await Promise.all([
@@ -422,7 +426,9 @@ function welcomePanel() {
       el("button", { type: "button", class: "welcome-tile tile-help", onclick: () => openHelp() },
         el("strong", {}, "Help requests"), el("span", {}, "Answer customers' questions.")),
       el("button", { type: "button", class: "welcome-tile tile-flags", onclick: () => openFlagBoard() },
-        el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual."))));
+        el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual.")),
+      el("button", { type: "button", class: "welcome-tile tile-dashboard", onclick: () => openDashboard() },
+        el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing."))));
 }
 
 /** The Customers tile: the first customer in the list, or the New customer form if there are none. */
@@ -442,7 +448,9 @@ function openFindAccount() {
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
   state.flagBoard = null;
+  state.dashboard = null;
   state.customer = null;
   state.account = null;
   state.detailError = null;
@@ -540,6 +548,10 @@ function renderDetail() {
   }
   if (state.flagBoard) {
     detail.replaceChildren(...[error, flagBoardPanel()].filter(Boolean));
+    return;
+  }
+  if (state.dashboard) {
+    detail.replaceChildren(...[error, dashboardPanel()].filter(Boolean));
     return;
   }
   if (state.audit) {
@@ -1991,7 +2003,9 @@ async function openHelp(filter = state.help?.filter ?? "WAITING_FOR_BANK", page 
   state.findAccount = false;
   state.audit = null;
   state.loanBoard = null;
+  state.dashboard = null;
   state.flagBoard = null;
+  state.dashboard = null;
   const version = ++selectionVersion;
   const status = isStaff() && filter !== "ALL" ? `&status=${filter}` : "";
   let requests = { content: [], page: null };
@@ -2459,6 +2473,7 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
   state.audit = null;
   state.help = null;
   state.flagBoard = null;
+  state.dashboard = null;
   const version = ++selectionVersion;
   const status = filter === "ALL" ? "" : `&status=${filter}`;
   let loans = { content: [], page: null };
@@ -2492,7 +2507,9 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
 function closeLoanBoard() {
   selectionVersion++;
   state.loanBoard = null;
+  state.dashboard = null;
   state.flagBoard = null;
+  state.dashboard = null;
   state.detailError = null;
   renderDetail();
 }
@@ -2550,11 +2567,107 @@ const FLAG_STATUS = {
   FRAUD: ["badge-danger", "Fraud"],
 };
 
+/* ---------- Staff dashboard ---------- */
+
+/** The bank at a glance. Accounts, money, loans and cards come from account-service; customers and help from customer-service. */
+async function openDashboard() {
+  state.findAccount = false;
+  state.audit = null;
+  state.help = null;
+  state.loanBoard = null;
+  state.flagBoard = null;
+  const version = ++selectionVersion;
+  let figures = null;
+  let failure = null;
+  const [customers, helpWaiting] = await Promise.all([
+    api("/api/customers?size=1").then((found) => found.page.totalElements).catch(() => null),
+    api("/api/help-requests?status=WAITING_FOR_BANK&size=1").then((found) => found.page.totalElements).catch(() => null),
+  ]);
+  try {
+    figures = await api("/api/dashboard");
+  } catch (error) {
+    failure = error.message;
+  }
+  if (version !== selectionVersion) return;
+  state.dashboard = { figures, customers, helpWaiting, loadedAt: new Date() };
+  state.customer = null;
+  state.account = null;
+  state.loan = null;
+  state.detailError = failure;
+  renderCustomers();
+  renderDetail();
+}
+
+function closeDashboard() {
+  selectionVersion++;
+  state.dashboard = null;
+  state.detailError = null;
+  renderDetail();
+}
+
+/** One figure with what it means. attention marks one that needs someone to act, with a word as well as colour. */
+function statTile(label, value, note = null, attention = null) {
+  return el("div", { class: `stat${attention ? " stat-attention" : ""}` },
+    el("span", { class: "stat-label" }, label),
+    el("strong", { class: "stat-value number" }, value),
+    attention ? el("span", { class: "badge badge-danger" }, attention) : null,
+    note ? el("span", { class: "stat-note muted" }, note) : null);
+}
+
+const count = (value) => (value == null ? "–" : new Intl.NumberFormat().format(value));
+
+function dashboardPanel() {
+  const { figures, customers, helpWaiting, loadedAt } = state.dashboard;
+  const head = el("div", { class: "panel-head" },
+    el("div", {},
+      el("h2", {}, "Dashboard"),
+      el("p", { class: "muted" }, `As of ${dateFormat.format(loadedAt)}.`)),
+    el("div", { class: "button-row" },
+      el("button", { type: "button", onclick: () => openDashboard() }, "Refresh"),
+      el("button", { type: "button", onclick: closeDashboard }, "Close")));
+  if (!figures) return el("div", { class: "panel" }, head);
+  const needsAction = [
+    statTile("Flagged payments to review", count(figures.openFlags), null, figures.openFlags > 0 ? "To review" : null),
+    statTile("Loan requests waiting", count(figures.loanRequestsWaiting), null, figures.loanRequestsWaiting > 0 ? "To decide" : null),
+    statTile("Help requests waiting", count(helpWaiting), null, helpWaiting > 0 ? "To answer" : null),
+    statTile("Overdrawn accounts", count(figures.overdrawnAccounts), `overdrawn by ${moneyFormat.format(figures.overdrawnBy)} in total`),
+  ];
+  const held = [
+    statTile("Customers", count(customers), `${count(figures.customersWithAccounts)} with accounts`),
+    statTile("Accounts", count(figures.accounts), `${count(figures.newAccountsThisMonth)} opened this month · ${count(figures.jointAccounts)} joint`),
+    statTile("In checking accounts", moneyFormat.format(figures.heldInChecking)),
+    statTile("In savings accounts", moneyFormat.format(figures.heldInSavings), `${moneyFormat.format(figures.setAsideInPots)} of it in pots`),
+    statTile("Lent in loans", moneyFormat.format(figures.loansOutstanding), `${count(figures.activeLoans)} active loans still to repay`),
+    statTile("Owed on cards", moneyFormat.format(figures.owedOnCards), `${count(figures.activeCards)} open cards`),
+  ];
+  const rows = [...figures.lastDays].reverse().map((day) => el("tr", {},
+    el("td", {}, formatDay(day.day)),
+    el("td", { class: "right number" }, moneyFormat.format(day.moneyIn)),
+    el("td", { class: "right number" }, moneyFormat.format(day.moneyOut)),
+    el("td", { class: "right number" }, count(day.customerTransfers))));
+  return el("div", { class: "panel" },
+    head,
+    el("h3", {}, "Needs looking at"),
+    el("div", { class: "stat-grid" }, ...needsAction),
+    el("h3", { class: "spaced-top" }, "Held, lent and owed"),
+    el("div", { class: "stat-grid" }, ...held),
+    el("h3", { class: "spaced-top" }, "The last 14 days"),
+    el("p", { class: "muted" }, "Money in and out over all accounts, newest day first. Money moved between two accounts here counts on both sides."),
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "Day"),
+        el("th", { scope: "col", class: "right" }, "Money in"),
+        el("th", { scope: "col", class: "right" }, "Money out"),
+        el("th", { scope: "col", class: "right" }, "Transfers sent by customers"))),
+      el("tbody", {}, ...rows))));
+}
+
 async function openFlagBoard(filter = state.flagBoard?.filter ?? "OPEN", page = 0) {
   state.findAccount = false;
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
   const version = ++selectionVersion;
   const status = filter === "ALL" ? "" : `&status=${filter}`;
   let flags = { content: [], page: null };
@@ -2577,6 +2690,7 @@ async function openFlagBoard(filter = state.flagBoard?.filter ?? "OPEN", page = 
 function closeFlagBoard() {
   selectionVersion++;
   state.flagBoard = null;
+  state.dashboard = null;
   state.detailError = null;
   renderDetail();
 }
@@ -3798,7 +3912,9 @@ $("home").onclick = async (event) => {
     state.audit = null;
     state.help = null;
     state.loanBoard = null;
+    state.dashboard = null;
     state.flagBoard = null;
+    state.dashboard = null;
     closeCustomer();
   } else {
     // Fetched again, so balances are up to date.

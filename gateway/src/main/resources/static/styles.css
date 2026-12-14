@@ -780,3 +780,17 @@ button.tile-flags:hover:not(:disabled) { background: var(--danger-soft); }
 .flag-main .money { font-weight: 600; margin-left: auto; }
 .flag-reasons { display: flex; flex-wrap: wrap; gap: 6px; }
 .link-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; cursor: pointer; }
+
+/* The staff dashboard: tiles of figures. Text stays in text colours; a figure needing action also says so in words. */
+.tile-dashboard { background: var(--sky-soft); color: var(--sky); }
+button.tile-dashboard:hover:not(:disabled) { background: var(--sky-soft); }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 10px 0 0; }
+.stat {
+  display: flex; flex-direction: column; gap: 4px; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft);
+}
+.stat-attention { border-color: var(--danger); }
+.stat-label { font-size: 0.85rem; color: var(--muted); }
+.stat-value { font-size: 1.45rem; font-variant-numeric: tabular-nums; color: var(--text); }
+.stat-note { font-size: 0.82rem; }
+.stat .badge { align-self: flex-start; }

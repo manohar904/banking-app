@@ -354,6 +354,8 @@ async function selectAccount(id, transactionPage = 0) {
     state.budgets = budgets; // undefined: could not be loaded
     state.recurring = recurring; // the same
     state.pots = pots; // the same, and for accounts other than savings
+    state.holderNames = isStaff() ? await holderNames(account) : {};
+    if (version !== selectionVersion) return;
     state.loan = null;
     state.card = null;
     state.allowance = allowance;
@@ -590,7 +592,8 @@ function customerPanel() {
     },
     el("span", { class: "account-name" },
       el("span", { class: "account-icon", "aria-hidden": "true" }, account.type.charAt(0)),
-      el("span", {}, accountName(account), el("small", { class: "number muted" }, account.accountNumber))),
+      el("span", {}, accountName(account), isJoint(account) ? el("span", { class: "badge badge-off joint-badge" }, "Joint") : null,
+        el("small", { class: "number muted" }, account.accountNumber))),
     el("span", { class: "money" }, moneyFormat.format(account.balance)))));
 
   return el("div", { class: "panel" },
@@ -736,6 +739,68 @@ function savingsGoalSection(account, goal) {
       "aria-valuenow": String(percent),
     }, fill),
     detail);
+}
+
+/* ---------- Joint accounts ---------- */
+
+/** Staff only: the names of everyone who holds the account, by customer id. A name that can't be had is left out. */
+async function holderNames(account) {
+  const ids = [account.customerId, ...(account.jointHolderIds ?? [])];
+  const found = await Promise.all(ids.map((id) => api(`/api/customers/${id}`).catch(() => null)));
+  return Object.fromEntries(found.filter(Boolean).map((customer) => [customer.id, `${customer.firstName} ${customer.lastName}`]));
+}
+
+const isJoint = (account) => (account.jointHolderIds?.length ?? 0) > 0;
+
+/** Who holds the account: staff see and change it; a holder is told how a joint account works. */
+function jointSection(account) {
+  const holders = account.jointHolderIds ?? [];
+  const ownedByOther = state.customer && account.customerId !== state.customer.id;
+  if (!holders.length) {
+    return isStaff()
+      ? el("div", { class: "goal goal-empty" },
+        el("p", { class: "muted" }, "Make this a joint account to share it with another customer."),
+        el("button", { type: "button", onclick: () => openHolderDialog(account) }, "Add joint holder"))
+      : null;
+  }
+  if (!isStaff()) {
+    return el("div", { class: "goal" },
+      el("div", { class: "goal-head" }, el("h3", {}, "Joint account")),
+      el("p", { class: "muted" }, `${ownedByOther ? "You hold this account with the customer who opened it" : `You share this account with ${holders.length === 1 ? "another customer" : `${holders.length} other customers`}`}. `
+        + "Everyone who holds it can see it and send money from it. Each person's daily transfer limit counts only what they send."));
+  }
+  const name = (id) => state.holderNames?.[id] ?? `Customer ${id}`;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Joint account"),
+      holders.length < 3 ? el("button", { type: "button", onclick: () => openHolderDialog(account) }, "Add joint holder") : null),
+    el("ul", { class: "recurring-list" },
+      el("li", { class: "recurring-item" }, el("span", {}, name(account.customerId), " ", el("span", { class: "badge badge-off" }, "Owner"))),
+      ...holders.map((id) => el("li", { class: "recurring-item" },
+        el("span", {}, name(id)),
+        el("button", { type: "button", onclick: () => confirmRemoveHolder(account, id, name(id)) }, "Remove")))),
+    el("p", { class: "muted" }, "Every holder can see the account and send money from it. Loans, cards, round-ups and scheduled payments stay with the owner."));
+}
+
+let holderAccount = null;
+
+function openHolderDialog(account) {
+  holderAccount = account;
+  const form = $("holder-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("holder-dialog").showModal();
+}
+
+function confirmRemoveHolder(account, customerId, name) {
+  openConfirm(`Take ${name} off this account?`,
+    "They will no longer see the account or be able to send money from it. Nothing else changes.",
+    async () => {
+      await api(`/api/accounts/${account.id}/holders/${customerId}`, { method: "DELETE" });
+      toast(`${name} taken off the account.`);
+      await selectAccount(account.id);
+    }, "Take off");
 }
 
 /* ---------- Pay by QR code ---------- */
@@ -1173,6 +1238,7 @@ function accountPanel() {
           `${moneyFormat.format(account.available)} available · ${moneyFormat.format(account.setAside)} in pots`)
         : null),
     account.type === "SAVINGS" ? el("p", { class: "muted" }, savingsInterestText(account)) : null,
+    jointSection(account),
     account.type === "SAVINGS" ? savingsGoalSection(account, state.goal) : null,
     account.type === "SAVINGS" ? potsSection(account, state.pots) : null,
     isStaff()
@@ -3929,6 +3995,21 @@ $("round-up-form").onsubmit = (event) => {
       body: { savingsAccountId: Number(form.elements.savingsAccountId.value), roundTo: Number(form.elements.roundTo.value) },
     });
     toast("Round-ups saved.");
+    await selectAccount(account.id);
+  });
+};
+
+$("holder-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = holderAccount;
+  submitDialog($("holder-dialog"), form, async () => {
+    const email = form.elements.email.value.trim();
+    const found = await api(`/api/customers?email=${encodeURIComponent(email)}`);
+    const customer = found.content[0];
+    if (!customer) throw new ApiError("No customer has that email.", 404, { email: "No customer has that email." });
+    await api(`/api/accounts/${account.id}/holders`, { method: "POST", body: { customerId: customer.id } });
+    toast(`${customer.firstName} ${customer.lastName} now holds this account too.`);
     await selectAccount(account.id);
   });
 };

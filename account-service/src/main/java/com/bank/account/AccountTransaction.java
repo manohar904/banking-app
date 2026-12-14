@@ -54,6 +54,10 @@ public class AccountTransaction {
     @Column(nullable = false, updatable = false)
     private boolean byCustomer;
 
+    /** The customer who sent a transfer themselves: on a joint account, not always the owner. Empty otherwise. */
+    @Column(updatable = false)
+    private Long sentByCustomerId;
+
     /** The other account in a transfer. Empty for deposits and withdrawals. */
     @Column(updatable = false, length = 12)
     private String counterpartyAccountNumber;
@@ -70,13 +74,17 @@ public class AccountTransaction {
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
-    /** One side of a transfer. As with the constructor below, call after the balance has changed. */
+    /**
+     * One side of a transfer. sentBy is the customer who sent it themselves, or null when staff or the bank did.
+     * As with the constructor below, call after the balance has changed.
+     */
     public AccountTransaction(Account account, TransactionType type, BigDecimal amount, UUID transferId,
-            String counterpartyAccountNumber, boolean byCustomer) {
+            String counterpartyAccountNumber, Long sentBy) {
         this(account, type, amount);
         this.transferId = transferId;
         this.counterpartyAccountNumber = counterpartyAccountNumber;
-        this.byCustomer = byCustomer;
+        this.byCustomer = sentBy != null;
+        this.sentByCustomerId = sentBy;
     }
 
     /** A loan paid out or repaid. As with the constructor below, call after the balance has changed. */

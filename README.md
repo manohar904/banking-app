@@ -503,6 +503,22 @@ API: `GET /api/accounts/{id}/goal` (204 when there is none), `PUT /api/accounts/
 `{"name", "targetAmount", "targetDate"}` (the date is optional and cannot be in the past), and
 `DELETE /api/accounts/{id}/goal`. Only savings accounts can have one.
 
+### Joint accounts
+
+Staff can make an account joint: **Add joint holder** on the account's page, with the other customer's email
+(the customer list can now be searched by exact email, `GET /api/customers?email=`, staff only). Up to three
+holders besides the owner, who opened the account and stays its owner. Every holder sees the account in their
+list (marked **Joint**) and can use it as the owner can: read it, send transfers from it, download statements,
+use its pots and budgets, give it a name. Each person's daily transfer limit counts only what they sent
+themselves, from any account; the ledger records who sent each customer transfer (`sent_by_customer_id`).
+Staff see the holders by name and can take one off; the owner can't be taken off.
+
+Some things stay with the owner: loans, credit cards, round-ups, scheduled payments and money requests are set
+up only from the owner's own accounts, and transaction emails and alerts go to the owner. A customer who still
+holds a joint account can't be deleted until they are taken off it. The API is `POST
+/api/accounts/{id}/holders` (`{"customerId": ...}`) and `DELETE /api/accounts/{id}/holders/{customerId}`, staff
+only; accounts carry `jointHolderIds`. Events `JOINT_HOLDER_ADDED` and `JOINT_HOLDER_REMOVED`. Migration V29.
+
 ### Savings pots
 
 A savings account can have up to 10 **Pots**: named parts of its balance put aside for something, such as

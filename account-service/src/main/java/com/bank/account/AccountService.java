@@ -16,12 +16,17 @@ import com.bank.common.ResourceNotFoundException;
 import com.bank.common.events.DomainEvents;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -34,6 +39,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class AccountService {
 
     private static final long ACCOUNT_NUMBER_BOUND = 1_000_000_000_000L; // 12 digits
+    static final int MAX_JOINT_HOLDERS = 3;
 
     private final AccountRepository accountRepository;
     private final AccountTransactionRepository transactionRepository;
@@ -45,6 +51,7 @@ public class AccountService {
     private final ScheduledPaymentRepository scheduledPayments;
     private final SpendingAlerts spendingAlerts;
     private final RoundUps roundUps;
+    private final AccountHolderRepository holderRepository;
     private final SecureRandom random = new SecureRandom();
 
     public AccountResponse create(CreateAccountRequest request) {
@@ -63,7 +70,7 @@ public class AccountService {
 
     @Transactional(readOnly = true)
     public AccountResponse get(Long id) {
-        return AccountResponse.from(findAccount(id));
+        return withHolders(List.of(AccountResponse.from(findAccount(id)))).getFirst();
     }
 
     @Transactional(readOnly = true)
@@ -77,8 +84,62 @@ public class AccountService {
     public Page<AccountResponse> list(Long customerId, Pageable pageable) {
         Page<Account> accounts = customerId == null
                 ? accountRepository.findAll(pageable)
-                : accountRepository.findByCustomerId(customerId, pageable);
-        return accounts.map(AccountResponse::from);
+                : accountRepository.findOwnedOrHeld(customerId, pageable);
+        Page<AccountResponse> page = accounts.map(AccountResponse::from);
+        return new PageImpl<>(withHolders(page.getContent()), pageable, page.getTotalElements());
+    }
+
+    /** Fills in each account's joint holders, with one query for them all. */
+    private List<AccountResponse> withHolders(List<AccountResponse> accounts) {
+        if (accounts.isEmpty()) {
+            return accounts;
+        }
+        Map<Long, List<Long>> holders = new HashMap<>();
+        holderRepository.findByAccountIdInOrderByAddedAt(accounts.stream().map(AccountResponse::id).toList())
+                .forEach(holder -> holders.computeIfAbsent(holder.getAccountId(), key -> new ArrayList<>())
+                        .add(holder.getCustomerId()));
+        return accounts.stream()
+                .map(account -> account.withJointHolders(holders.getOrDefault(account.id(), List.of())))
+                .toList();
+    }
+
+    /**
+     * Staff make the account joint with another customer, who can then see it and use it as the owner can.
+     * Up to {@value #MAX_JOINT_HOLDERS} besides the owner.
+     */
+    public AccountResponse addHolder(Long id, Long customerId) {
+        Account account = findAccount(id);
+        if (account.getCustomerId().equals(customerId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This customer already owns the account.");
+        }
+        customerService.requireExists(customerId);
+        retiredCustomers.lock(customerId);
+        if (retiredCustomers.isRetired(customerId)) {
+            throw new ResourceNotFoundException("Customer " + customerId + " not found.");
+        }
+        if (holderRepository.existsById(new AccountHolder.Key(id, customerId))) {
+            throw new ConflictException("This customer already holds the account.");
+        }
+        if (holderRepository.countByAccountId(id) >= MAX_JOINT_HOLDERS) {
+            throw new ConflictException("An account can have " + MAX_JOINT_HOLDERS + " joint holders besides its owner.");
+        }
+        holderRepository.saveAndFlush(new AccountHolder(id, customerId, Instant.now()));
+        events.record("JOINT_HOLDER_ADDED", id, Map.of("customerId", account.getCustomerId(),
+                "holderCustomerId", customerId));
+        return get(id);
+    }
+
+    /** Staff take a joint holder off the account. The owner can't be taken off. */
+    public AccountResponse removeHolder(Long id, Long customerId) {
+        Account account = findAccount(id);
+        AccountHolder.Key key = new AccountHolder.Key(id, customerId);
+        if (!holderRepository.existsById(key)) {
+            throw new ResourceNotFoundException("Customer " + customerId + " does not hold this account jointly.");
+        }
+        holderRepository.deleteById(key);
+        events.record("JOINT_HOLDER_REMOVED", id, Map.of("customerId", account.getCustomerId(),
+                "holderCustomerId", customerId));
+        return get(id);
     }
 
     /** Gives the account a name, or removes it with null. The name stays out of events, like other free text. */
@@ -111,11 +172,11 @@ public class AccountService {
      * Each side is changed only just before it is flushed, so that a flush writes only that side.
      */
     public AccountResponse transfer(Long id, String toAccountNumber, BigDecimal amount) {
-        return transfer(id, toAccountNumber, amount, false);
+        return transfer(id, toAccountNumber, amount, null);
     }
 
-    /** byCustomer marks a transfer the customer sent themselves, which counts towards their daily limit. */
-    AccountResponse transfer(Long id, String toAccountNumber, BigDecimal amount, boolean byCustomer) {
+    /** sentBy is the customer who sent the transfer themselves (it counts towards their daily limit), or null for staff. */
+    AccountResponse transfer(Long id, String toAccountNumber, BigDecimal amount, Long sentBy) {
         Account from = findAccount(id);
         Account to = accountRepository.findByAccountNumber(toAccountNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("No account has the number " + toAccountNumber + "."));
@@ -124,32 +185,32 @@ public class AccountService {
         }
         UUID transferId = UUID.randomUUID();
         if (from.getId() < to.getId()) {
-            sendTransfer(from, to, amount, transferId, byCustomer);
-            receiveTransfer(to, from, amount, transferId, byCustomer);
+            sendTransfer(from, to, amount, transferId, sentBy);
+            receiveTransfer(to, from, amount, transferId, sentBy);
         } else {
-            receiveTransfer(to, from, amount, transferId, byCustomer);
-            sendTransfer(from, to, amount, transferId, byCustomer);
+            receiveTransfer(to, from, amount, transferId, sentBy);
+            sendTransfer(from, to, amount, transferId, sentBy);
         }
         roundUps.moneyWentOut(from, amount, to.getAccountNumber());
         return AccountResponse.from(from);
     }
 
-    private void sendTransfer(Account from, Account to, BigDecimal amount, UUID transferId, boolean byCustomer) {
+    private void sendTransfer(Account from, Account to, BigDecimal amount, UUID transferId, Long sentBy) {
         from.withdraw(amount);
-        saveTransferSide(from, to, TransactionType.TRANSFER_OUT, "TRANSFER_SENT", amount, transferId, byCustomer);
+        saveTransferSide(from, to, TransactionType.TRANSFER_OUT, "TRANSFER_SENT", amount, transferId, sentBy);
     }
 
     private void receiveTransfer(Account to, Account from, BigDecimal amount, UUID transferId,
-            boolean byCustomer) {
+            Long sentBy) {
         to.deposit(amount);
-        saveTransferSide(to, from, TransactionType.TRANSFER_IN, "TRANSFER_RECEIVED", amount, transferId, byCustomer);
+        saveTransferSide(to, from, TransactionType.TRANSFER_IN, "TRANSFER_RECEIVED", amount, transferId, sentBy);
     }
 
     private void saveTransferSide(Account account, Account other, TransactionType type, String event,
-            BigDecimal amount, UUID transferId, boolean byCustomer) {
+            BigDecimal amount, UUID transferId, Long sentBy) {
         Account saved = accountRepository.saveAndFlush(account);
         transactionRepository.save(
-                new AccountTransaction(saved, type, amount, transferId, other.getAccountNumber(), byCustomer));
+                new AccountTransaction(saved, type, amount, transferId, other.getAccountNumber(), sentBy));
         events.record(event, saved.getId(), Map.of("amount", amount, "balanceAfter", saved.getBalance(),
                 "transferId", transferId.toString(), "otherAccountId", other.getId(),
                 "customerId", saved.getCustomerId(), "accountEnding", accountEnding(saved)));
@@ -187,6 +248,9 @@ public class AccountService {
         retiredCustomers.lock(customerId);
         if (accountRepository.existsByCustomerId(customerId)) {
             throw new ConflictException("Customer " + customerId + " still has accounts.");
+        }
+        if (holderRepository.existsByCustomerId(customerId)) {
+            throw new ConflictException("Customer " + customerId + " still holds a joint account.");
         }
         if (cardRepository.existsByCustomerIdAndStatusNot(customerId, CardStatus.CLOSED)) {
             throw new ConflictException("Customer " + customerId + " still has an open credit card.");

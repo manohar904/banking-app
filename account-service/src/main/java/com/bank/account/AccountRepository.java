@@ -18,6 +18,20 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
 
     boolean existsByIdAndCustomerId(Long id, Long customerId);
 
+    /** The customer's own accounts and the joint accounts they hold with someone else. */
+    @Query("""
+            select a from Account a
+            where a.customerId = :customerId
+               or a.id in (select h.accountId from AccountHolder h where h.customerId = :customerId)""")
+    Page<Account> findOwnedOrHeld(Long customerId, Pageable pageable);
+
+    /** True when the customer owns the account or holds it jointly. */
+    @Query("""
+            select count(a) > 0 from Account a
+            where a.id = :id and (a.customerId = :customerId
+               or exists (select h from AccountHolder h where h.accountId = a.id and h.customerId = :customerId))""")
+    boolean isHeldBy(Long id, Long customerId);
+
     /** Savings accounts with interest due on or before this day, or not given a first date yet. */
     @Query("""
             select a.id from Account a

@@ -44,7 +44,10 @@ public class CustomerService {
     }
 
     @Transactional(readOnly = true)
-    public Page<CustomerResponse> list(Pageable pageable) {
+    public Page<CustomerResponse> list(String email, Pageable pageable) {
+        if (email != null && !email.isBlank()) {
+            return customerRepository.findByEmailIgnoreCase(email.strip(), pageable).map(CustomerResponse::from);
+        }
         return customerRepository.findAll(pageable).map(CustomerResponse::from);
     }
 

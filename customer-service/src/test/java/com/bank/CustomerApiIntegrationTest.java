@@ -879,6 +879,19 @@ class CustomerApiIntegrationTest {
         return request.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
     }
 
+    @Test
+    void staffFindACustomerByEmailIgnoringCase() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        mockMvc.perform(asStaff(get("/api/customers").param("email", " " + email.toUpperCase() + " ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(customer));
+        mockMvc.perform(asStaff(get("/api/customers").param("email", "nobody-" + email)))
+                .andExpect(jsonPath("$.page.totalElements").value(0));
+    }
+
     private long createCustomer() throws Exception {
         return createCustomer(uniqueEmail());
     }

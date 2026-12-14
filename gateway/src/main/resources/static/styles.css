@@ -375,6 +375,7 @@ body.customer-view .layout { grid-template-columns: minmax(0, 1fr); max-width: 8
   padding: 10px 0; border-top: 1px solid var(--border);
 }
 .recurring-item p { margin: 2px 0 0; }
+.joint-badge { margin-left: 6px; font-size: 0.72rem; vertical-align: middle; }
 /* A pay-me QR code: dark on white whatever the theme, so every camera reads it. */
 .qr-image {
   display: block; width: min(240px, 70vw); height: auto; aspect-ratio: 1; margin: 12px auto 4px;

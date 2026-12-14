@@ -25,6 +25,7 @@ public class AccessRules {
             return true;
         }
         Long ownCustomerId = Callers.customerIdOf(authentication);
-        return ownCustomerId != null && accountRepository.existsByIdAndCustomerId(accountId, ownCustomerId);
+        // Joint holders may use the account as its owner can.
+        return ownCustomerId != null && accountRepository.isHeldBy(accountId, ownCustomerId);
     }
 }

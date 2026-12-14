@@ -3,6 +3,7 @@ package com.bank.account;
 import com.bank.account.category.TransactionCategories;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.CreateAccountRequest;
+import com.bank.account.dto.HolderRequest;
 import com.bank.account.dto.MoneyRequest;
 import com.bank.account.dto.NicknameRequest;
 import com.bank.account.dto.TransactionResponse;
@@ -96,6 +97,17 @@ public class AccountController {
         return accountService.rename(id, null);
     }
 
+    /** Staff make the account joint with another customer. Staff only; see SecurityConfig. */
+    @PostMapping("/{id}/holders")
+    public AccountResponse addHolder(@PathVariable Long id, @Valid @RequestBody HolderRequest request) {
+        return accountService.addHolder(id, request.customerId());
+    }
+
+    @DeleteMapping("/{id}/holders/{customerId}")
+    public AccountResponse removeHolder(@PathVariable Long id, @PathVariable Long customerId) {
+        return accountService.removeHolder(id, customerId);
+    }
+
     @PostMapping("/{id}/deposit")
     public AccountResponse deposit(@PathVariable Long id, @Valid @RequestBody MoneyRequest request) {
         return accountService.deposit(id, request.amount());
@@ -124,8 +136,8 @@ public class AccountController {
     /** How much the account's owner may still send by transfer today. */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
     @GetMapping("/{id}/transfer-allowance")
-    public TransferAllowanceResponse transferAllowance(@PathVariable Long id) {
-        return customerTransfers.allowance(id);
+    public TransferAllowanceResponse transferAllowance(@PathVariable Long id, Authentication authentication) {
+        return customerTransfers.allowance(id, Callers.isStaff(authentication) ? null : Callers.customerIdOf(authentication));
     }
 
     /**

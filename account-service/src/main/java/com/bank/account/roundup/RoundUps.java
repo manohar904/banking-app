@@ -158,14 +158,14 @@ public class RoundUps {
         from.withdraw(amount);
         Account saved = accounts.saveAndFlush(from);
         ledger.save(new AccountTransaction(saved, TransactionType.ROUND_UP_OUT, amount, transferId,
-                to.getAccountNumber(), false));
+                to.getAccountNumber(), null));
     }
 
     private void give(Account to, Account from, BigDecimal amount, UUID transferId) {
         to.deposit(amount);
         Account saved = accounts.saveAndFlush(to);
         ledger.save(new AccountTransaction(saved, TransactionType.ROUND_UP_IN, amount, transferId,
-                from.getAccountNumber(), false));
+                from.getAccountNumber(), null));
     }
 
     private Optional<Rule> rule(Long accountId) {

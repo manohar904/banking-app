@@ -809,3 +809,21 @@ button.tile-dashboard:hover:not(:disabled) { background: var(--sky-soft); }
 .tile-report { background: var(--positive-soft); color: var(--positive); }
 button.tile-report:hover:not(:disabled) { background: var(--positive-soft); }
 .total-row th, .total-row td { font-weight: 700; border-top: 2px solid var(--border); }
+
+/* The public status page: a bar per day for each part, coloured by how much of the day it worked. */
+.status-page { padding: 24px 16px; }
+.status-panel { max-width: 760px; margin: 0 auto; }
+.status-overall { margin: 8px 0; padding: 12px 16px; border-radius: 12px; font-weight: 700; background: var(--surface-soft); }
+.status-good { background: var(--positive-soft); color: var(--positive); }
+.status-bad { background: var(--danger-soft); color: var(--danger); }
+.status-parts { list-style: none; margin: 16px 0; padding: 0; }
+.status-part { padding: 12px 0; border-top: 1px solid var(--border); }
+.status-part-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.status-uptime { margin-left: auto; font-size: 0.88rem; }
+.status-days { display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; margin-top: 8px; }
+.status-day { display: block; height: 28px; border-radius: 4px; }
+.status-key { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; border-radius: 2px; vertical-align: middle; }
+.status-day-good { background: var(--positive); }
+.status-day-some { background: #d97706; }
+.status-day-bad { background: var(--danger); }
+.status-day-none { background: var(--border); }

@@ -87,6 +87,9 @@ class GatewayTest {
     private int managementPort;
 
     @Autowired
+    private ServiceStatus status;
+
+    @Autowired
     private InternalTokens tokens;
 
     private Browser browser;
@@ -701,6 +704,24 @@ class GatewayTest {
         assertThat(auth.signInReports).singleElement().satisfies(report -> assertThat(report)
                 .contains(NewDeviceCheck.hash(given))
                 .doesNotContain(NewDeviceCheck.hash("not-one-of-ours")));
+    }
+
+    @Test
+    void theStatusPageIsOpenToAnyoneAndSaysWhichPartsAreUp() throws Exception {
+        status.check();
+
+        HttpResponse<String> page = browser.get("/status.html");
+        HttpResponse<String> answer = browser.get("/status.json");
+
+        assertThat(page.statusCode()).isEqualTo(200);
+        assertThat(answer.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.<List<String>>read(answer.body(), "$.parts[*].key"))
+                .containsExactly("website", "sign-in", "accounts", "customers", "sessions");
+        assertThat(JsonPath.<List<Boolean>>read(answer.body(), "$.parts[*].up")).containsOnly(true);
+        assertThat(JsonPath.<Boolean>read(answer.body(), "$.allUp")).isTrue();
+        assertThat(JsonPath.<List<Object>>read(answer.body(), "$.parts[0].days")).hasSize(30);
+        assertThat(JsonPath.<Double>read(answer.body(), "$.parts[2].days[29]")).isEqualTo(100.0);
+        assertThat(accounts.lastPath.get()).isEqualTo("/actuator/health");
     }
 
     @Test

@@ -752,6 +752,21 @@ start page still loads), and the gateway reports itself unhealthy, which raises 
 Sessions end after 30 minutes unused. If a gateway upgrade changes what a session holds, sessions it
 can't read count as signed out.
 
+### Status page
+
+Anyone can open **`/status.html`** (no sign-in; the sign-in page links to it) to see whether the bank is working:
+the website, signing in, accounts and payments, customer details, help and emails, and staying signed in (Redis),
+each **Working** or **Not working** now, its uptime over 30 days, and a bar per day (UTC) for the last 30 days
+coloured by how much of the day it worked (each bar also says it in words). It refreshes every minute and only
+ever says up or down.
+
+The gateway checks each service's `/actuator/health` and Redis once a minute (`bank.status.check-every`), keeps
+the latest result in memory, and counts checks and passes per part per day in Redis (`bank:status:<day>`, kept
+35 days). The website counts as up for each minute the gateway was running to check, so time it was down shows as
+missing minutes. While Redis is down nothing is recorded, and that part shows as not working. The data is
+`GET /status.json`, public; the page fetches it without cookies, so it works even when sessions don't. For
+alerts and detail, Prometheus and Grafana still have the full picture.
+
 ### Sign-in limits
 
 Each email gets 5 sign-in attempts in a 15-minute window. After that the answer is a 429 and no password

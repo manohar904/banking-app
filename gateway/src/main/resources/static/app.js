@@ -304,6 +304,8 @@ async function selectCustomer(id) {
     state.scheduled = scheduled;
     state.payees = payees;
     state.moneyRequests = moneyRequests;
+    state.notes = isStaff() ? await fetchNotes(id) : null;
+    if (version !== selectionVersion) return;
     state.account = null;
     state.loan = null;
     state.card = null;
@@ -623,6 +625,7 @@ function customerPanel() {
         el("button", { type: "button", class: "danger", onclick: confirmDeleteCustomer }, "Delete"),
         el("button", { type: "button", onclick: closeCustomer }, "Close")) : null),
     transactionEmailsRow(customer),
+    notesSection(customer),
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Accounts"),
       isStaff() ? el("button", { type: "button", onclick: openAccountDialog }, "New account") : null),
@@ -634,6 +637,83 @@ function customerPanel() {
     ...scheduledSection(),
     ...payeesSection(),
     ...loansSection());
+}
+
+/* ---------- Customer notes (staff only) ---------- */
+
+/** The notes with their authors' names, or undefined when they can't be loaded (the rest of the page still works). */
+async function fetchNotes(customerId) {
+  try {
+    const list = await api(`/api/customers/${customerId}/notes`);
+    const ids = [...new Set(list.map((note) => note.authorUserId))];
+    const actors = ids.length ? await api(`/api/auth/audit/actors?ids=${ids.join(",")}`).catch(() => ({})) : {};
+    return { list, actors };
+  } catch {
+    return undefined;
+  }
+}
+
+async function changeNotes(customerId, request, message) {
+  const list = await request;
+  const fresh = await fetchNotes(customerId);
+  state.notes = fresh ?? { list, actors: state.notes?.actors ?? {} };
+  toast(message);
+  renderDetail();
+}
+
+function notesSection(customer) {
+  if (!isStaff() || state.notes === null) return null;
+  if (state.notes === undefined) return el("p", { class: "muted" }, "Notes could not be loaded.");
+  const { list, actors } = state.notes;
+  const text = el("textarea", { name: "text", rows: "2", maxlength: "1000", placeholder: "For example: called on 3 Dec about a lost card", "aria-label": "New note" });
+  const pinned = el("input", { type: "checkbox", name: "pinned" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const add = el("button", { type: "submit" }, "Add note");
+  const items = list.map((note) => el("li", { class: `note${note.pinned ? " note-pinned" : ""}` },
+    el("p", { class: "note-text" }, note.text),
+    el("div", { class: "note-foot" },
+      el("small", { class: "muted" },
+        `${actors[note.authorUserId] ?? `User ${note.authorUserId}`} · ${dateFormat.format(new Date(note.createdAt))}`),
+      note.pinned ? el("span", { class: "badge badge-off" }, "Pinned") : null,
+      el("div", { class: "button-row" },
+        el("button", {
+          type: "button",
+          onclick: () => changeNotes(customer.id,
+            api(`/api/customers/${customer.id}/notes/${note.id}/pinned?pinned=${!note.pinned}`, { method: "PUT" }),
+            note.pinned ? "Note unpinned." : "Note pinned to the top.").catch((failure) => toast(failure.message, "error")),
+        }, note.pinned ? "Unpin" : "Pin"),
+        el("button", {
+          type: "button",
+          onclick: () => openConfirm("Remove this note?", "It will be gone for all staff.", () =>
+            changeNotes(customer.id, api(`/api/customers/${customer.id}/notes/${note.id}`, { method: "DELETE" }), "Note removed."), "Remove"),
+        }, "Remove")))));
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Notes"), el("span", { class: "badge badge-off" }, "Staff only")),
+    el("p", { class: "muted" }, "For staff helping this customer next. The customer never sees these."),
+    el("form", {
+      class: "note-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        if (!text.value.trim()) {
+          error.textContent = "Write the note first.";
+          return;
+        }
+        error.textContent = "";
+        add.disabled = true;
+        try {
+          await changeNotes(customer.id, api(`/api/customers/${customer.id}/notes`, {
+            method: "POST", body: { text: text.value.trim(), pinned: pinned.checked },
+          }), "Note added.");
+          return;
+        } catch (failure) {
+          error.textContent = failure.fieldErrors.text ?? failure.message;
+        }
+        add.disabled = false;
+      },
+    }, text, el("label", { class: "inline-check" }, pinned, " Pin to the top"), add),
+    error,
+    items.length ? el("ul", { class: "note-list" }, ...items) : el("p", { class: "empty" }, "No notes yet."));
 }
 
 function auditActor(entry, actors) {

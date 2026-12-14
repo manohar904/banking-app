@@ -920,6 +920,45 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void staffKeepNotesAboutACustomerThatTheCustomerNeverSees() throws Exception {
+        long customer = createCustomer();
+        String note = "{\"text\": \" Called about a lost card. \", \"pinned\": false}";
+
+        mockMvc.perform(as(gateway.forUser(1L, "CUSTOMER", customer), get("/api/customers/{id}/notes", customer)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(as(gateway.forUser(1L, "CUSTOMER", customer), post("/api/customers/{id}/notes", customer))
+                .contentType(MediaType.APPLICATION_JSON).content(note)).andExpect(status().isForbidden());
+
+        String first = mockMvc.perform(as(gateway.forUser(5L, "STAFF", null), post("/api/customers/{id}/notes", customer))
+                        .contentType(MediaType.APPLICATION_JSON).content(note))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].text").value("Called about a lost card."))
+                .andExpect(jsonPath("$[0].authorUserId").value(5))
+                .andReturn().getResponse().getContentAsString();
+        long firstId = ((Number) JsonPath.read(first, "$[0].id")).longValue();
+        mockMvc.perform(asStaff(post("/api/customers/{id}/notes", customer)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"text\": \"Prefers email.\", \"pinned\": false}"))
+                .andExpect(jsonPath("$[0].text").value("Prefers email."));
+        mockMvc.perform(asStaff(put("/api/customers/{id}/notes/{note}/pinned", customer, firstId).param("pinned", "true")))
+                .andExpect(jsonPath("$[0].id").value(firstId))
+                .andExpect(jsonPath("$[0].pinned").value(true));
+        mockMvc.perform(asStaff(post("/api/customers/{id}/notes", customer)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\": \"  \"}")).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where action = 'CUSTOMER_NOTE_ADDED' and details like ?",
+                Integer.class, "%lost card%")).as("the text stays out of the audit log").isZero();
+
+        mockMvc.perform(asStaff(delete("/api/customers/{id}/notes/{note}", customer, firstId)))
+                .andExpect(jsonPath("$.length()").value(1));
+        mockMvc.perform(asStaff(delete("/api/customers/{id}/notes/{note}", customer, firstId)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(asStaff(get("/api/customers/{id}/notes", 987654321L))).andExpect(status().isNotFound());
+
+        mockMvc.perform(asStaff(delete("/api/customers/{id}", customer))).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForObject("select count(*) from customer_notes where customer_id = ?", Integer.class,
+                customer)).isZero();
+    }
+
+    @Test
     void staffFindACustomerByEmailIgnoringCase() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

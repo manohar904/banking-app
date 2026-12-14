@@ -15,6 +15,8 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder decoder) throws Exception {
         return ServiceSecurity.build(http, decoder, requests -> requests
+                // Notes about a customer are for staff only; customers never see them.
+                .requestMatchers("/api/customers/*/notes", "/api/customers/*/notes/**").hasRole("STAFF")
                 .requestMatchers(HttpMethod.GET, "/api/customers").hasRole("STAFF")
                 .requestMatchers(HttpMethod.GET, "/api/customers/*").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/customers", "/api/customers/*", "/api/customers/*/transaction-emails")

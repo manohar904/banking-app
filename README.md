@@ -273,6 +273,18 @@ two copies of the service or after a restart. A month missed while the service w
 back, but only the latest month: there is no catching up on older ones. When this is first deployed, the
 month just gone is sent within the hour.
 
+### Customer notes
+
+Staff can keep **Notes** on a customer's page, such as "Called on 3 Dec about a lost card", so whoever helps them
+next knows what happened before. Each shows who wrote it and when; a note can be pinned to the top or removed.
+Customers never see them (the API refuses them). Up to 200 per customer, 1,000 characters each; they are removed
+with the customer.
+
+The API is `/api/customers/{id}/notes` in `customer-service`, staff only: `GET` lists (pinned first, then newest),
+`POST` adds (`text`, `pinned`), `PUT /{noteId}/pinned?pinned=true|false` and `DELETE /{noteId}`. The audit log
+records `CUSTOMER_NOTE_ADDED` and `CUSTOMER_NOTE_REMOVED` (named `note-<id>`) but never the text. Migration V9 in
+`customer-service`.
+
 ### Notifications
 
 Customers also see the same messages in the app: **Notifications** in the menu shows a count of new ones,

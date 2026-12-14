@@ -794,3 +794,15 @@ button.tile-dashboard:hover:not(:disabled) { background: var(--sky-soft); }
 .stat-value { font-size: 1.45rem; font-variant-numeric: tabular-nums; color: var(--text); }
 .stat-note { font-size: 0.82rem; }
 .stat .badge { align-self: flex-start; }
+
+/* Staff notes about a customer. */
+.note-form { display: grid; gap: 8px; margin-top: 10px; }
+.note-form textarea { width: 100%; resize: vertical; font: inherit; }
+.note-form button { justify-self: start; }
+.inline-check { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; }
+.note-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.note { padding: 10px 0; border-top: 1px solid var(--border); }
+.note-pinned { border-left: 3px solid var(--accent); padding-left: 10px; }
+.note-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.note-foot .button-row { margin-left: auto; }

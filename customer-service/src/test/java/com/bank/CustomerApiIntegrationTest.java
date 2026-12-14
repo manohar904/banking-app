@@ -494,6 +494,34 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void theMonthlySummaryListsEachAccountAndFollowsTheTransactionEmailsSetting() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String summary = "{\"type\":\"MONTHLY_SUMMARY\",\"data\":{\"customerId\":" + customer
+                + ",\"month\":\"2026-11\",\"moneyIn\":2500.00,\"moneyOut\":1834.55,\"accounts\":["
+                + "{\"accountEnding\":\"2277\",\"type\":\"CHECKING\",\"moneyIn\":2500.00,\"moneyOut\":1734.55,"
+                + "\"closingBalance\":1265.45},"
+                + "{\"accountEnding\":\"9012\",\"type\":\"SAVINGS\",\"moneyIn\":0,\"moneyOut\":100.00,"
+                + "\"closingBalance\":4000.00}]}}";
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\"," + summary.substring(1));
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Your summary for November 2026");
+            assertThat(message.getText())
+                    .contains("Checking account ending 2277: in 2,500.00, out 1,734.55, balance at the end of the month 1,265.45")
+                    .contains("Savings account ending 9012: in 0.00, out 100.00, balance at the end of the month 4,000.00")
+                    .contains("In total: 2,500.00 in and 1,834.55 out.");
+        });
+
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\"," + summary.substring(1));
+        transactionEmails.sendPending();
+        assertThat(emailsTo(email)).hasSize(1);
+    }
+
+    @Test
     void aSignInFromANewDeviceIsEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

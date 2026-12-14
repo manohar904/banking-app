@@ -237,6 +237,20 @@ customer's page. Customers can see the setting but not change it. They use the s
 emails arrive late if Kafka is down. Failed sends are retried for about an hour, a repeated event doesn't
 send a second email, and turning this on doesn't email anyone about earlier transactions.
 
+### Monthly summary
+
+On the 1st of each month every customer gets **Your summary for** the month before: for each account they had
+by the end of that month, the money in, the money out and the balance at the end of the month, and the totals.
+It is an email to customers with transaction emails on, and always a notification in the app. Money out is
+what statements count as money out (round-ups to savings included).
+
+A job in `account-service` checks every hour, at 55 past (`bank.monthly-summary.cron`), works through up to
+200 customers a run, and records a `MONTHLY_SUMMARY` event per customer (named `customer-<id>` in the audit
+log); `monthly_summaries` (migration V28) remembers who has had which month, so a customer hears once even with
+two copies of the service or after a restart. A month missed while the service was down is sent when it is
+back, but only the latest month: there is no catching up on older ones. When this is first deployed, the
+month just gone is sent within the hour.
+
 ### Notifications
 
 Customers also see the same messages in the app: **Notifications** in the menu shows a count of new ones,

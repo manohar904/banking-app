@@ -2,6 +2,9 @@ package com.bank.customer;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,6 +27,9 @@ final class TransactionMessages {
 
     /** Published by account-service when a transfer the customer sent looks unusual. May not be them, so always sent. */
     static final String PAYMENT_FLAGGED = "PAYMENT_FLAGGED";
+
+    /** Published by account-service on the first of each month: last month in short, for each customer. */
+    static final String MONTHLY_SUMMARY = "MONTHLY_SUMMARY";
 
     /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
     static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
@@ -73,6 +79,9 @@ final class TransactionMessages {
         }
         if (BUDGET.contains(type)) {
             return budget(event, type, data);
+        }
+        if (type.equals(MONTHLY_SUMMARY)) {
+            return monthlySummary(event, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -196,6 +205,41 @@ final class TransactionMessages {
                         + "If you made it, there is nothing to do.\n"
                         + "If you did not, change your password now, sign out other devices under Devices in the"
                         + " app, and tell us through Help straight away.\n");
+    }
+
+    /**
+     * Last month in short, per account: money in, money out and the balance at the end. Sent like other
+     * transaction emails, so only to customers who have them on; it is always in the app.
+     */
+    private static Message monthlySummary(JsonNode event, JsonNode data) {
+        if (!data.has("customerId") || !data.has("month") || !data.path("accounts").isArray()) {
+            return null;
+        }
+        String month;
+        try {
+            month = YearMonth.parse(data.path("month").asString())
+                    .format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH));
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+        StringBuilder detail = new StringBuilder();
+        data.path("accounts").forEach(account -> {
+            String type = account.path("type").asString("");
+            String kind = type.isEmpty() ? "Account" : type.charAt(0) + type.substring(1).toLowerCase(Locale.ROOT);
+            detail.append(kind).append(" account ending ").append(account.path("accountEnding").asString(""))
+                    .append(": in ").append(money(account.path("moneyIn")))
+                    .append(", out ").append(money(account.path("moneyOut")))
+                    .append(", balance at the end of the month ").append(money(account.path("closingBalance")))
+                    .append("\n");
+        });
+        if (detail.isEmpty()) {
+            return null;
+        }
+        detail.append("In total: ").append(money(data.path("moneyIn"))).append(" in and ")
+                .append(money(data.path("moneyOut"))).append(" out.\n")
+                .append("Your statements for the month are on each account's page in the app.\n");
+        return new Message(event.path("eventId").asString(), MONTHLY_SUMMARY, data.path("customerId").asLong(),
+                "Your summary for " + month, detail.toString());
     }
 
     /** A category budget nearly used up, or passed, this month. */

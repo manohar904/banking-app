@@ -3,9 +3,10 @@
 ALTER TABLE accounts ADD COLUMN overdraft_limit NUMERIC(19, 2) NOT NULL DEFAULT 0 CHECK (overdraft_limit >= 0);
 ALTER TABLE accounts ADD CONSTRAINT accounts_overdraft_checking_only CHECK (overdraft_limit = 0 OR type = 'CHECKING');
 
--- Balances may now be negative. The application keeps them within the overdraft limit; only overdraft
--- interest may take an account past it, as a bank fee would.
+-- Balances may now be negative, but only on an account with an overdraft. The application keeps them within
+-- the limit; only overdraft interest may take an account past it, as a bank fee would.
 ALTER TABLE accounts DROP CONSTRAINT accounts_balance_check;
+ALTER TABLE accounts ADD CONSTRAINT accounts_balance_check CHECK (balance >= 0 OR overdraft_limit > 0);
 ALTER TABLE account_transactions DROP CONSTRAINT account_transactions_balance_after_check;
 
 ALTER TABLE account_transactions DROP CONSTRAINT account_transactions_type_check;

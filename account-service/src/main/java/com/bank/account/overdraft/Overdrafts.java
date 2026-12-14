@@ -121,6 +121,11 @@ public class Overdrafts {
         LocalDate opened = LocalDate.ofInstant(account.getCreatedAt(), clock.getZone());
         LocalDate from = month.atDay(1).isBefore(opened) ? opened : month.atDay(1);
         BigDecimal interest = owed(accountId, from, month.plusMonths(1).atDay(1));
+        if (account.getOverdraftLimit().signum() == 0) {
+            // The overdraft was removed since, which needed the balance back above zero. An account without one
+            // can't go below zero, so what doesn't fit in the balance is written off.
+            interest = interest.min(account.getBalance().max(BigDecimal.ZERO));
+        }
         try {
             jdbc.update("insert into overdraft_interest_months (account_id, month, amount, charged_at) values (?, ?, ?, ?)",
                     accountId, month.atDay(1), interest, Timestamp.from(clock.instant()));

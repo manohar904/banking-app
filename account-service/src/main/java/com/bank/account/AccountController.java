@@ -77,7 +77,8 @@ public class AccountController {
         AccountResponse account = accountService.get(id);
         return account.type() == AccountType.SAVINGS
                 ? account.withAnnualInterestRate(savingsInterest.annualRate())
-                : account.withAnnualInterestRate(overdrafts.annualRate());
+                : account.overdraftLimit().signum() > 0 ? account.withAnnualInterestRate(overdrafts.annualRate())
+                : account;
     }
 
     /** For staff finding an account from its number. Customers see their own accounts in the list. */

@@ -418,10 +418,11 @@ transaction email. Interest may take the balance past the limit, as a bank charg
 hour, at 50 past; `overdraft_interest_months` makes each month charged once. Round-ups never take an account
 into its overdraft.
 
-Balances may now be negative: the database no longer checks `balance >= 0` (migration V30); the application
-keeps withdrawals within the limit. The API is `PUT /api/accounts/{id}/overdraft` (`{"limit": "500.00"}`),
+Balances may now be negative, but the database still refuses it on an account without an overdraft (migration V30);
+the application keeps withdrawals within the limit. Interest owed after an overdraft was removed is taken only
+as far as the balance goes. The API is `PUT /api/accounts/{id}/overdraft` (`{"limit": "500.00"}`),
 staff only; accounts carry `overdraftLimit`, and `annualInterestRate` on a checking account is the overdraft
-rate.
+rate (only when it has an overdraft).
 
 ### Round-ups
 

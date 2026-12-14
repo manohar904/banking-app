@@ -455,6 +455,7 @@ services:
       <<: *service-env
       DB_NAME: bank_accounts
       CUSTOMER_DAILY_TRANSFER_LIMIT: ${CUSTOMER_DAILY_TRANSFER_LIMIT:-1000.00}
+      TRANSFER_CONFIRM_ABOVE: ${TRANSFER_CONFIRM_ABOVE:-500.00}
       # Suspicious activity flags; see README.md. Keep the amounts under the daily limit.
       FLAG_LARGE_AMOUNT: ${FLAG_LARGE_AMOUNT:-750.00}
       FLAG_TIMES_USUAL: ${FLAG_TIMES_USUAL:-5}

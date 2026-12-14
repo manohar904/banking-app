@@ -153,6 +153,18 @@ much is left. Transfers staff make have no limit and do not count towards it.
 `GET /api/accounts/{id}/transfer-allowance` shows the limit, what the owner has sent today and what is left.
 Two transfers sent at the same moment are counted one after the other, so they can't together pass the limit.
 
+**Large transfers need a code.** A transfer a customer sends of 500.00 or more (`TRANSFER_CONFIRM_ABOVE`; 0 turns
+this off) to an account that isn't theirs needs a 6-digit code emailed to them, so someone who got hold of their
+password would also need their email. The first try sends nothing: it is answered `428` with `confirmationId`,
+`sentTo` (the address, partly hidden) and `minutes`, and the app asks for the code and sends the transfer again
+with `confirmationId` and `code`. The daily limit, the balance and the destination are checked before a code is
+sent. A code is for that one transfer (same account, amount and destination), works once, for 10 minutes and 5
+tries, and a customer can ask for 6 an hour. Only a hash is stored (`transfer_confirmations`, migration V31); the
+code never goes into events, logs or the audit log (which records `TRANSFER_CODE_SENT` without it).
+`customer-service` emails it straight away (`POST /internal/customers/{id}/transfer-codes`), so if mail is down
+the customer is told at once and nothing is sent. Transfers to their own accounts, transfers staff send,
+scheduled payments and paying money requests never need one.
+
 ### Audit log
 
 Every change that produces an event also gets an `audit_log` row saying who did it, in the same database

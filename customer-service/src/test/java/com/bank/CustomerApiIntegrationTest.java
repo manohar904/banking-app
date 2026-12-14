@@ -880,6 +880,27 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aTransferCodeIsEmailedStraightAwayOnlyWhenAnotherServiceAsks() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String body = "{\"code\": \"482913\", \"amount\": 800.00, \"toAccountNumber\": \"123456789012\", \"minutes\": 10}";
+
+        mockMvc.perform(asStaff(post("/internal/customers/{id}/transfer-codes", customer))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mockMvc.perform(as(tokens.forThisService(), post("/internal/customers/{id}/transfer-codes", customer))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sentTo").value(email.charAt(0) + "***@example.com"));
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Your code to send 800.00: 482913");
+            assertThat(message.getText()).contains("to the account ending 9012").contains("It works once, for 10 minutes");
+        });
+        assertThat(jdbc.queryForObject("select count(*) from notifications where customer_id = ?", Integer.class,
+                customer)).as("not a notification").isZero();
+    }
+
+    @Test
     void overdraftsAndTheirInterestAreExplained() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

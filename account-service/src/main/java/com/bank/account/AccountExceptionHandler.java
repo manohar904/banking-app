@@ -26,6 +26,17 @@ class AccountExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
     }
 
+    /** Nothing was sent: the page asks for the emailed code and sends the transfer again with it. */
+    @ExceptionHandler(TransferCodeRequiredException.class)
+    ProblemDetail handleCodeRequired(TransferCodeRequiredException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.PRECONDITION_REQUIRED, ex.getMessage());
+        problem.setProperty("codeRequired", true);
+        problem.setProperty("confirmationId", ex.confirmationId().toString());
+        problem.setProperty("sentTo", ex.sentTo());
+        problem.setProperty("minutes", ex.minutes());
+        return problem;
+    }
+
     /** Two requests changed the same account at once. The losing request was rolled back. */
     @ExceptionHandler(OptimisticLockingFailureException.class)
     ProblemDetail handleOptimisticLock(OptimisticLockingFailureException ex) {

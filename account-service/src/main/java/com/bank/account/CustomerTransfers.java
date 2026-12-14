@@ -2,16 +2,20 @@ package com.bank.account;
 
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.TransferAllowanceResponse;
+import com.bank.account.dto.TransferRequest;
 import com.bank.account.flag.PaymentFlags;
+import com.bank.common.ResourceNotFoundException;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Transfers a customer sends themselves. Each customer may send up to a daily limit, counted over
@@ -29,16 +33,19 @@ public class CustomerTransfers {
     private final AccountRepository accountRepository;
     /** Unusual transfers are flagged for staff; nothing is stopped. */
     private final PaymentFlags paymentFlags;
+    /** Large transfers need an emailed code. */
+    private final TransferConfirmations confirmations;
     private final BigDecimal dailyLimit;
     private final Clock clock;
 
     CustomerTransfers(AccountService accountService, RetiredCustomers customerLock, JdbcTemplate jdbc,
-            AccountRepository accountRepository, PaymentFlags paymentFlags,
+            AccountRepository accountRepository, PaymentFlags paymentFlags, TransferConfirmations confirmations,
             @Value("${bank.transfers.customer-daily-limit}") BigDecimal dailyLimit,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.accountService = accountService;
         this.accountRepository = accountRepository;
         this.paymentFlags = paymentFlags;
+        this.confirmations = confirmations;
         this.customerLock = customerLock;
         this.jdbc = jdbc;
         this.dailyLimit = dailyLimit;
@@ -63,6 +70,43 @@ public class CustomerTransfers {
         AccountResponse sent = accountService.transfer(fromAccountId, toAccountNumber, amount, customerId);
         paymentFlags.transferSent(customerId, accountRepository.findById(fromAccountId).orElseThrow(), toAccountNumber, amount);
         return sent;
+    }
+
+    /**
+     * A transfer the customer sends from the app. A large one to someone else needs the code emailed to them:
+     * without it, nothing is sent and the answer says a code is on its way (428). The limit, the balance and the
+     * destination are checked first, so a code is only sent for a transfer that could go through.
+     */
+    @Transactional(noRollbackFor = {TransferCodeRequiredException.class, WrongTransferCodeException.class})
+    public AccountResponse sendFromApp(Long customerId, Long fromAccountId, TransferRequest request) {
+        if (confirmations.needed(customerId, request.toAccountNumber(), request.amount())) {
+            if (request.confirmationId() == null || request.code() == null) {
+                checkBeforeSendingACode(customerId, fromAccountId, request);
+                throw confirmations.start(customerId, fromAccountId, request.toAccountNumber(), request.amount());
+            }
+            confirmations.use(customerId, fromAccountId, request.toAccountNumber(), request.amount(),
+                    request.confirmationId(), request.code());
+        }
+        return transfer(customerId, fromAccountId, request.toAccountNumber(), request.amount());
+    }
+
+    private void checkBeforeSendingACode(Long customerId, Long fromAccountId, TransferRequest request) {
+        BigDecimal remaining = remainingToday(customerId);
+        if (request.amount().compareTo(remaining) > 0) {
+            throw new TransferLimitExceededException("This is more than you can send today. Your daily limit is "
+                    + dailyLimit.toPlainString() + ", and you can still send " + remaining.toPlainString() + " today.");
+        }
+        Account from = accountRepository.findById(fromAccountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account " + fromAccountId + " not found."));
+        if (from.available().compareTo(request.amount()) < 0) {
+            from.withdraw(request.amount()); // throws, with the usual message; nothing is saved
+        }
+        Account to = accountRepository.findByAccountNumber(request.toAccountNumber())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "No account has the number " + request.toAccountNumber() + "."));
+        if (to.getId().equals(fromAccountId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An account cannot transfer to itself.");
+        }
     }
 
     /**

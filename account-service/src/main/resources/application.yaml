@@ -48,6 +48,9 @@ bank:
     customer-daily-limit: ${CUSTOMER_DAILY_TRANSFER_LIMIT:1000.00}
     # The day starts at midnight here.
     time-zone: ${TRANSFER_LIMIT_TIMEZONE:UTC}
+    # A transfer a customer sends of this much or more, to an account that is not theirs, needs a code emailed
+    # to them. 0 turns this off. Staff transfers, scheduled payments and paying money requests never need one.
+    confirm-above: ${TRANSFER_CONFIRM_ABOVE:500.00}
   loans:
     # Percent a year, fixed for each loan when it is asked for. Changing it doesn't change existing loans.
     annual-interest-rate: ${LOAN_ANNUAL_INTEREST_RATE:9.50}

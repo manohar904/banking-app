@@ -133,8 +133,7 @@ public class AccountController {
         if (Callers.isStaff(authentication)) {
             return accountService.transfer(id, request.toAccountNumber(), request.amount());
         }
-        return customerTransfers.transfer(Callers.customerIdOf(authentication), id, request.toAccountNumber(),
-                request.amount());
+        return customerTransfers.sendFromApp(Callers.customerIdOf(authentication), id, request);
     }
 
     /** How much the account's owner may still send by transfer today. */

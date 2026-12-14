@@ -53,10 +53,12 @@ let selectionVersion = 0;
 const $ = (id) => document.getElementById(id);
 
 class ApiError extends Error {
-  constructor(message, status, fieldErrors) {
+  /** data is the whole answer, for the few errors that carry more than a message. */
+  constructor(message, status, fieldErrors, data = null) {
     super(message);
     this.status = status;
     this.fieldErrors = fieldErrors ?? {};
+    this.data = data;
   }
 }
 
@@ -134,7 +136,7 @@ async function api(path, options = {}) {
     showLogin("Your session has ended. Please sign in again.");
   }
   if (!response.ok) {
-    throw new ApiError(data?.detail ?? `The request failed (${response.status}).`, response.status, data?.errors);
+    throw new ApiError(data?.detail ?? `The request failed (${response.status}).`, response.status, data?.errors, data);
   }
   return data;
 }
@@ -742,6 +744,60 @@ function savingsGoalSection(account, goal) {
     detail);
 }
 
+/* ---------- Transfers with a code ---------- */
+
+/**
+ * Sends a transfer. A large one comes back asking for the code just emailed (428): the customer is asked for it
+ * and the transfer is sent again with it. Rejects if they close the dialog without sending it.
+ */
+async function sendTransfer(accountId, body) {
+  try {
+    return await api(`/api/accounts/${accountId}/transfer`, { method: "POST", body });
+  } catch (error) {
+    if (error.status !== 428 || !error.data?.confirmationId) throw error;
+    return askForTransferCode(accountId, body, error.data);
+  }
+}
+
+let codeRequest = null;
+
+function askForTransferCode(accountId, body, asked) {
+  return new Promise((resolve, reject) => {
+    codeRequest = { accountId, body, confirmationId: asked.confirmationId, resolve, reject, done: false };
+    const form = $("transfer-code-form");
+    form.reset();
+    showFormError(form, null);
+    clearFieldErrors(form);
+    $("transfer-code-message").textContent =
+      `To send ${moneyFormat.format(body.amount)} to ${otherAccountText(body.toAccountNumber)}, enter the code we just emailed to ${asked.sentTo}. It works for ${asked.minutes} minutes, for this transfer only.`;
+    $("transfer-code-dialog").showModal();
+  });
+}
+
+$("transfer-code-dialog").addEventListener("close", () => {
+  if (codeRequest && !codeRequest.done) codeRequest.reject(new ApiError("The transfer was not sent.", 0));
+  codeRequest = null;
+});
+
+$("transfer-code-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const request = codeRequest;
+  const code = form.elements.code.value.trim();
+  if (!/^\d{6}$/.test(code)) {
+    form.querySelector("[data-error-for=code]").textContent = "Enter the 6 digits from the email.";
+    return;
+  }
+  submitDialog($("transfer-code-dialog"), form, async () => {
+    const sent = await api(`/api/accounts/${request.accountId}/transfer`, {
+      method: "POST",
+      body: { ...request.body, confirmationId: request.confirmationId, code },
+    });
+    request.done = true;
+    request.resolve(sent);
+  });
+};
+
 /* ---------- Overdraft ---------- */
 
 /**
@@ -1243,10 +1299,11 @@ function accountPanel() {
     transfer.disabled = true;
     try {
       // Sent as a string, because a JSON number could lose cents as a JavaScript double.
-      await api(`/api/accounts/${account.id}/${operation}`, {
-        method: "POST",
-        body: operation === "transfer" ? { toAccountNumber, amount: value } : { amount: value },
-      });
+      if (operation === "transfer") {
+        await sendTransfer(account.id, { toAccountNumber, amount: value });
+      } else {
+        await api(`/api/accounts/${account.id}/${operation}`, { method: "POST", body: { amount: value } });
+      }
       toast({ deposit: "Deposit completed.", withdraw: "Withdrawal completed.", transfer: "Transfer completed." }[operation]);
       await selectAccount(account.id);
       return;
@@ -4092,10 +4149,7 @@ $("pay-link-form").onsubmit = (event) => {
   submitDialog($("pay-link-dialog"), form, async () => {
     const from = Number(form.elements.fromAccountId.value);
     // As a string, so no cents are lost on the way.
-    await api(`/api/accounts/${from}/transfer`, {
-      method: "POST",
-      body: { toAccountNumber: to, amount: form.elements.amount.value.trim().replace(/,/g, "") },
-    });
+    await sendTransfer(from, { toAccountNumber: to, amount: form.elements.amount.value.trim().replace(/,/g, "") });
     toast(`Paid ${moneyFormat.format(form.elements.amount.value.trim().replace(/,/g, ""))} to ${to}.`);
     await selectCustomer(state.customer.id);
     await selectAccount(from);

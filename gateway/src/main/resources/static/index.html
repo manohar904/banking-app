@@ -371,6 +371,23 @@
     </form>
   </dialog>
 
+  <dialog id="transfer-code-dialog">
+    <form id="transfer-code-form" method="dialog" novalidate>
+      <h2>Confirm this transfer</h2>
+      <p id="transfer-code-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Code from the email
+        <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits" required>
+        <span class="field-error" data-error-for="code"></span>
+      </label>
+      <p class="muted">Never give this code to anyone, including bank staff. If you didn't start this transfer, cancel and change your password.</p>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Send transfer</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="holder-dialog">
     <form id="holder-form" method="dialog" novalidate>
       <h2>Add a joint holder</h2>

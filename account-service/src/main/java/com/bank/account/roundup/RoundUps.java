@@ -130,7 +130,7 @@ public class RoundUps {
         if (savings == null || savings.getAccountNumber().equals(paidTo)) {
             return; // Money already going into the savings account is not rounded up again.
         }
-        if (account.available().compareTo(extra) < 0) {
+        if (account.ownMoneyAvailable().compareTo(extra) < 0) { // never into an overdraft
             log.debug("Round-up of {} skipped on account {}: not enough money", extra, account.getId());
             return;
         }

@@ -402,6 +402,27 @@ job sees it; existing ones were given the first of next month when this was adde
 over the first of a month, the missing months are paid one per run. Each payment sends a transaction
 email, and the account page shows the rate and the next payment day. Checking accounts earn nothing.
 
+### Overdrafts
+
+Staff can give a checking account an **Overdraft** on its page: a limit up to 5,000.00
+(`bank.overdraft.max-limit`); 0 removes it. The balance may then go down to minus the limit, and the balance
+card shows what is available counting it. A limit can't be cut below what is already owed, nor removed while
+the account is overdrawn. The customer is told when it is set, changed or removed, and sees the limit, the
+rate and an **Overdrawn** badge on the account's page. Only checking accounts can have one.
+
+Interest is charged on the 1st of each month for the month before, at `OVERDRAFT_ANNUAL_INTEREST_RATE` percent
+a year (19.90 by default) on each day's overdrawn closing balance, the way savings interest is paid: part-cents
+are dropped and under a cent is not charged. It is a ledger entry of its own, `OVERDRAFT_INTEREST`, which counts
+as money out in statements (category Loans and cards) but not as spending for alerts and budgets, and sends a
+transaction email. Interest may take the balance past the limit, as a bank charge would. A job checks every
+hour, at 50 past; `overdraft_interest_months` makes each month charged once. Round-ups never take an account
+into its overdraft.
+
+Balances may now be negative: the database no longer checks `balance >= 0` (migration V30); the application
+keeps withdrawals within the limit. The API is `PUT /api/accounts/{id}/overdraft` (`{"limit": "500.00"}`),
+staff only; accounts carry `overdraftLimit`, and `annualInterestRate` on a checking account is the overdraft
+rate.
+
 ### Round-ups
 
 A checking account can round each payment out up to the next 1, 5 or 10 and move the change to one of

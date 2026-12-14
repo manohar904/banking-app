@@ -880,6 +880,25 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void overdraftsAndTheirInterestAreExplained() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"OVERDRAFT_LIMIT_SET\","
+                + "\"data\":{\"customerId\":" + customer + ",\"overdraftLimit\":500.00,\"accountEnding\":\"2277\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"OVERDRAFT_INTEREST_CHARGED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":3.21,\"balanceAfter\":-153.21,"
+                + "\"accountEnding\":\"2277\"}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "Your account ending 2277 now has an overdraft of 500.00",
+                "Overdraft interest of 3.21 taken from your account ending 2277");
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("New balance: -153.21"));
+    }
+
+    @Test
     void staffFindACustomerByEmailIgnoringCase() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

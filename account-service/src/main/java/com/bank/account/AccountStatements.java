@@ -298,6 +298,7 @@ public class AccountStatements {
             case INTEREST -> "Interest";
             case ROUND_UP_OUT -> "Round-up to savings " + entry.getCounterpartyAccountNumber();
             case ROUND_UP_IN -> "Round-up from " + entry.getCounterpartyAccountNumber();
+            case OVERDRAFT_INTEREST -> "Overdraft interest";
         };
     }
 

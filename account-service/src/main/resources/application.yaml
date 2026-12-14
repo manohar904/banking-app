@@ -96,6 +96,15 @@ bank:
     # A payment that cannot be sent (not enough money, over the daily limit) is tried every hour for
     # this many days after its day, then that month is skipped.
     give-up-after-days: 3
+  overdraft:
+    # Percent a year, charged on the first of each month on each day's overdrawn closing balance the month
+    # before. Changing it applies from the next charge.
+    annual-interest-rate: ${OVERDRAFT_ANNUAL_INTEREST_RATE:19.90}
+    # The highest overdraft limit staff can give a checking account.
+    max-limit: 5000.00
+    # Checked every hour, at 50 minutes past.
+    enabled: true
+    cron: "0 50 * * * *"
   monthly-summary:
     # On the first of each month every customer is sent a summary of the month before (by email if they
     # have transaction emails on, and in the app). Checked every hour, at 55 minutes past.

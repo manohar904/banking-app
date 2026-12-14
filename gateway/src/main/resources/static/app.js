@@ -63,7 +63,7 @@ class ApiError extends Error {
 const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit", "sentToday", "remainingToday",
   "principal", "monthlyPayment", "remainingPrincipal", "nextPaymentAmount", "totalRepayable", "totalInterest",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
-  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside"]);
+  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside", "overdraftLimit"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -685,6 +685,7 @@ function entryLabel(entry) {
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
   if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
   if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "OVERDRAFT_INTEREST") return "Overdraft interest";
   return titleCase(entry.type);
 }
 
@@ -739,6 +740,59 @@ function savingsGoalSection(account, goal) {
       "aria-valuenow": String(percent),
     }, fill),
     detail);
+}
+
+/* ---------- Overdraft ---------- */
+
+/**
+ * A checking account's overdraft: what it costs, for everyone; staff can also set the limit. Shown to customers
+ * only when they have one.
+ */
+function overdraftSection(account) {
+  const limit = Number(account.overdraftLimit ?? 0);
+  if (!isStaff() && limit <= 0) return null;
+  const rate = account.annualInterestRate == null ? "" : ` at ${Number(account.annualInterestRate).toFixed(2)}% a year`;
+  const overdrawn = Number(account.balance) < 0;
+  const text = limit > 0
+    ? `This account can go down to −${moneyFormat.format(limit)}. Interest is charged${rate} on each day's overdrawn balance, taken on the 1st of each month for the month before.`
+    : "No overdraft: the balance can't go below zero.";
+  if (!isStaff()) {
+    return el("div", { class: "goal" },
+      el("div", { class: "goal-head" }, el("h3", {}, "Overdraft"),
+        overdrawn ? el("span", { class: "badge badge-danger" }, "Overdrawn") : null),
+      el("p", { class: "muted" }, text));
+  }
+  const input = el("input", { name: "limit", inputmode: "decimal", autocomplete: "off", value: limit > 0 ? account.overdraftLimit : "", placeholder: "0.00", "aria-label": "Overdraft limit" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const save = el("button", { type: "submit" }, "Save limit");
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Overdraft"),
+      overdrawn ? el("span", { class: "badge badge-danger" }, "Overdrawn") : null),
+    el("p", { class: "muted" }, text),
+    el("form", {
+      class: "money-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        const value = input.value.trim().replace(/,/g, "") || "0";
+        if (!AMOUNT_PATTERN.test(value)) {
+          error.textContent = "Enter an amount, with at most 2 decimals. 0 removes the overdraft.";
+          return;
+        }
+        error.textContent = "";
+        save.disabled = true;
+        try {
+          await api(`/api/accounts/${account.id}/overdraft`, { method: "PUT", body: { limit: value } });
+          toast(Number(value) > 0 ? `Overdraft limit set to ${moneyFormat.format(value)}.` : "Overdraft removed.");
+          await selectAccount(account.id);
+          return;
+        } catch (failure) {
+          error.textContent = failure.fieldErrors.limit ?? failure.message;
+        }
+        save.disabled = false;
+      },
+    }, el("label", {}, "Overdraft limit", input), save),
+    error);
 }
 
 /* ---------- Joint accounts ---------- */
@@ -1236,7 +1290,12 @@ function accountPanel() {
       Number(account.setAside) > 0
         ? el("p", { class: "balance-label" },
           `${moneyFormat.format(account.available)} available · ${moneyFormat.format(account.setAside)} in pots`)
+        : null,
+      Number(account.overdraftLimit) > 0
+        ? el("p", { class: "balance-label" },
+          `${moneyFormat.format(account.available)} available, with a ${moneyFormat.format(account.overdraftLimit)} overdraft`)
         : null),
+    account.type === "CHECKING" ? overdraftSection(account) : null,
     account.type === "SAVINGS" ? el("p", { class: "muted" }, savingsInterestText(account)) : null,
     jointSection(account),
     account.type === "SAVINGS" ? savingsGoalSection(account, state.goal) : null,

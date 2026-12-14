@@ -9,6 +9,7 @@ import com.bank.account.dto.NicknameRequest;
 import com.bank.account.dto.TransactionResponse;
 import com.bank.account.dto.TransferAllowanceResponse;
 import com.bank.account.dto.TransferRequest;
+import com.bank.account.overdraft.Overdrafts;
 import com.bank.account.savings.SavingsInterest;
 import com.bank.account.statement.StatementCsv;
 import com.bank.account.statement.StatementPdf;
@@ -54,6 +55,7 @@ public class AccountController {
     private final SavingsInterest savingsInterest;
     private final TransactionSearch transactionSearch;
     private final TransactionCategories categories;
+    private final Overdrafts overdrafts;
 
     @PostMapping
     public ResponseEntity<AccountResponse> create(@Valid @RequestBody CreateAccountRequest request) {
@@ -74,7 +76,8 @@ public class AccountController {
     public AccountResponse get(@PathVariable Long id) {
         AccountResponse account = accountService.get(id);
         return account.type() == AccountType.SAVINGS
-                ? account.withAnnualInterestRate(savingsInterest.annualRate()) : account;
+                ? account.withAnnualInterestRate(savingsInterest.annualRate())
+                : account.withAnnualInterestRate(overdrafts.annualRate());
     }
 
     /** For staff finding an account from its number. Customers see their own accounts in the list. */

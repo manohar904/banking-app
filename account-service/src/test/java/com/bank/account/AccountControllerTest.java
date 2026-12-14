@@ -48,6 +48,9 @@ class AccountControllerTest {
     @MockitoBean
     private TransactionCategories transactionCategories;
 
+    @MockitoBean
+    private com.bank.account.overdraft.Overdrafts overdrafts;
+
     @ParameterizedTest
     @ValueSource(strings = {"0", "0.00", "-5.00", "1.005", "123456789012345678.00", "null"})
     void invalidAmountsAreRejectedBeforeReachingTheService(String amount) throws Exception {

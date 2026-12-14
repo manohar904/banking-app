@@ -54,6 +54,7 @@ public class TransactionCategories {
                 when t.type in ('LOAN_REPAYMENT', 'CARD_PAYMENT') then 'LOANS_AND_CARDS'
                 when t.type = 'WITHDRAWAL' then 'CASH'
                 when t.type = 'ROUND_UP_OUT' then 'SAVINGS'
+                when t.type = 'OVERDRAFT_INTEREST' then 'LOANS_AND_CARDS'
                 when t.type = 'TRANSFER_OUT' and exists (select 1 from accounts own
                     where own.account_number = t.counterparty_account_number and own.customer_id = a.customer_id)
                     then 'SAVINGS'

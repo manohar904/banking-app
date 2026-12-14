@@ -17,13 +17,15 @@ public enum TransactionType {
     /** The rounded-up change of a payment, leaving for savings. Shares a transfer id with its ROUND_UP_IN. */
     ROUND_UP_OUT,
     /** The rounded-up change of a payment, arriving in savings. */
-    ROUND_UP_IN;
+    ROUND_UP_IN,
+    /** Interest charged on an overdrawn checking account, monthly. */
+    OVERDRAFT_INTEREST;
 
     /** What statements and the money in and out chart count as money out. */
     public static final Set<TransactionType> MONEY_OUT = Collections.unmodifiableSet(
-            EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT, ROUND_UP_OUT));
+            EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT, ROUND_UP_OUT, OVERDRAFT_INTEREST));
 
-    /** Money out that is spending, for spending alerts: everything but round-ups, which are saved. */
+    /** Money out that is spending, for spending alerts: not round-ups, which are saved, nor bank charges. */
     public static final Set<TransactionType> SPENDING = Collections.unmodifiableSet(
             EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT));
 }

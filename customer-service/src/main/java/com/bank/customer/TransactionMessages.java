@@ -83,6 +83,9 @@ final class TransactionMessages {
         if (type.equals(MONTHLY_SUMMARY)) {
             return monthlySummary(event, data);
         }
+        if (type.equals("OVERDRAFT_LIMIT_SET")) {
+            return overdraftLimit(event, data);
+        }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
         }
@@ -242,6 +245,21 @@ final class TransactionMessages {
                 "Your summary for " + month, detail.toString());
     }
 
+    /** Staff gave a checking account an overdraft, changed it or took it away. */
+    private static Message overdraftLimit(JsonNode event, JsonNode data) {
+        if (!data.has("customerId") || !data.path("overdraftLimit").isNumber()) {
+            return null;
+        }
+        String ending = data.path("accountEnding").asString("");
+        boolean removed = data.path("overdraftLimit").decimalValue().signum() == 0;
+        return new Message(event.path("eventId").asString(), "OVERDRAFT_LIMIT_SET", data.path("customerId").asLong(),
+                removed ? "The overdraft on your account ending " + ending + " was removed"
+                        : "Your account ending " + ending + " now has an overdraft of " + money(data.path("overdraftLimit")),
+                removed ? "The balance can no longer go below zero.\n"
+                        : "The balance can go down to minus this amount. Interest is charged monthly on each day's"
+                                + " overdrawn balance; the rate is on the account's page.\n");
+    }
+
     /** A category budget nearly used up, or passed, this month. */
     private static Message budget(JsonNode event, String type, JsonNode data) {
         if (!data.has("customerId") || !data.path("amount").isNumber() || !data.path("budget").isNumber()) {
@@ -263,6 +281,7 @@ final class TransactionMessages {
             case "MONEY_DEPOSITED" -> "Deposit of %s to your account ending %s";
             case "MONEY_WITHDRAWN" -> "Withdrawal of %s from your account ending %s";
             case "INTEREST_PAID" -> "Interest of %s paid into your account ending %s";
+            case "OVERDRAFT_INTEREST_CHARGED" -> "Overdraft interest of %s taken from your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";

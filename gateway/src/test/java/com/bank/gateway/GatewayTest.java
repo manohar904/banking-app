@@ -272,6 +272,8 @@ class GatewayTest {
         assertThat(accounts.lastPath.get()).isEqualTo("/api/cards?customerId=2");
         browser.get("/api/dashboard");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/dashboard");
+        browser.get("/api/reports/interest-and-fees?year=2026");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/reports/interest-and-fees?year=2026");
         browser.get("/api/auth/me");
         assertThat(auth.lastPath.get()).isEqualTo("/api/auth/me");
         browser.write("PUT", "/api/customers/5/login", "{}");

@@ -535,6 +535,17 @@ worked out when the page is opened; **Refresh** reloads them.
 `GET /api/dashboard` in `account-service` (staff only) gives the account, loan, card and flag figures; the page
 gets the number of customers and waiting help requests from `customer-service`'s own lists.
 
+### Interest and fee report
+
+Staff have an **Interest and fees** tile: for a year (this year so far, or one of the nine before), month by month,
+the interest the bank paid on savings and the interest it took on overdrafts, loans (the interest part of each
+repayment) and credit cards, what it took in, and the net (taken in less paid out), with a total row. **Download
+CSV** gives the same table for a spreadsheet. It is worked out from the ledgers when asked for, with months
+starting at midnight in `TRANSFER_LIMIT_TIMEZONE`.
+
+The API is `GET /api/reports/interest-and-fees?year=YYYY` and `/api/reports/interest-and-fees.csv?year=YYYY` in
+`account-service`, staff only.
+
 ### Suspicious activity flags
 
 Every transfer a customer sends (by hand, scheduled, or paying a money request) is checked against three

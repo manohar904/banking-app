@@ -65,7 +65,8 @@ class ApiError extends Error {
 const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit", "sentToday", "remainingToday",
   "principal", "monthlyPayment", "remainingPrincipal", "nextPaymentAmount", "totalRepayable", "totalInterest",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
-  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside", "overdraftLimit"]);
+  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside", "overdraftLimit",
+  "savingsInterestPaid", "overdraftInterest", "loanInterest", "cardInterest", "earned", "net"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -235,8 +236,10 @@ async function openAuditLog(source = "accounts", page = 0) {
   state.help = null;
   state.loanBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
   state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   let audit = { source, entries: { content: [], page: null }, actors: {} };
   let failure = null;
@@ -283,8 +286,10 @@ async function selectCustomer(id) {
   state.help = null;
   state.loanBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
   state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   try {
     const [customer, accounts, loans, cards, scheduled, payees, moneyRequests] = await Promise.all([
@@ -430,7 +435,9 @@ function welcomePanel() {
       el("button", { type: "button", class: "welcome-tile tile-flags", onclick: () => openFlagBoard() },
         el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual.")),
       el("button", { type: "button", class: "welcome-tile tile-dashboard", onclick: () => openDashboard() },
-        el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing."))));
+        el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing.")),
+      el("button", { type: "button", class: "welcome-tile tile-report", onclick: () => openReport() },
+        el("strong", {}, "Interest and fees"), el("span", {}, "Interest paid and taken, month by month."))));
 }
 
 /** The Customers tile: the first customer in the list, or the New customer form if there are none. */
@@ -451,8 +458,10 @@ function openFindAccount() {
   state.help = null;
   state.loanBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.customer = null;
   state.account = null;
   state.detailError = null;
@@ -554,6 +563,10 @@ function renderDetail() {
   }
   if (state.dashboard) {
     detail.replaceChildren(...[error, dashboardPanel()].filter(Boolean));
+    return;
+  }
+  if (state.report) {
+    detail.replaceChildren(...[error, reportPanel()].filter(Boolean));
     return;
   }
   if (state.audit) {
@@ -2084,8 +2097,10 @@ async function openHelp(filter = state.help?.filter ?? "WAITING_FOR_BANK", page 
   state.audit = null;
   state.loanBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
   state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   const status = isStaff() && filter !== "ALL" ? `&status=${filter}` : "";
   let requests = { content: [], page: null };
@@ -2554,6 +2569,7 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
   state.help = null;
   state.flagBoard = null;
   state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   const status = filter === "ALL" ? "" : `&status=${filter}`;
   let loans = { content: [], page: null };
@@ -2588,8 +2604,10 @@ function closeLoanBoard() {
   selectionVersion++;
   state.loanBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.detailError = null;
   renderDetail();
 }
@@ -2656,6 +2674,7 @@ async function openDashboard() {
   state.help = null;
   state.loanBoard = null;
   state.flagBoard = null;
+  state.report = null;
   const version = ++selectionVersion;
   let figures = null;
   let failure = null;
@@ -2681,6 +2700,7 @@ async function openDashboard() {
 function closeDashboard() {
   selectionVersion++;
   state.dashboard = null;
+  state.report = null;
   state.detailError = null;
   renderDetail();
 }
@@ -2742,12 +2762,92 @@ function dashboardPanel() {
       el("tbody", {}, ...rows))));
 }
 
+/* ---------- Interest and fee report ---------- */
+
+async function openReport(year = state.report?.year ?? new Date().getFullYear()) {
+  state.findAccount = false;
+  state.audit = null;
+  state.help = null;
+  state.loanBoard = null;
+  state.flagBoard = null;
+  state.dashboard = null;
+  const version = ++selectionVersion;
+  let data = null;
+  let failure = null;
+  try {
+    data = await api(`/api/reports/interest-and-fees?year=${year}`);
+  } catch (error) {
+    failure = error.message;
+  }
+  if (version !== selectionVersion) return;
+  state.report = { year, data };
+  state.customer = null;
+  state.account = null;
+  state.loan = null;
+  state.detailError = failure;
+  renderCustomers();
+  renderDetail();
+}
+
+function closeReport() {
+  selectionVersion++;
+  state.report = null;
+  state.detailError = null;
+  renderDetail();
+}
+
+function reportPanel() {
+  const { year, data } = state.report;
+  const thisYear = new Date().getFullYear();
+  const years = [];
+  for (let option = thisYear; option >= thisYear - 9; option--) years.push(option);
+  const picker = el("select", { "aria-label": "Year" }, ...years.map((value) =>
+    el("option", { value, selected: value === year ? "" : null }, value === thisYear ? `${value} (so far)` : String(value))));
+  picker.addEventListener("change", () => openReport(Number(picker.value)));
+  const csv = el("button", { type: "button" }, "Download CSV");
+  csv.addEventListener("click", async () => {
+    csv.disabled = true;
+    try {
+      await download(`/api/reports/interest-and-fees.csv?year=${year}`, `interest-and-fees-${year}.csv`, "text/csv");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+    csv.disabled = false;
+  });
+  const money = (value) => el("td", { class: "right number" }, moneyFormat.format(value));
+  const row = (month, label, total = false) => el("tr", { class: total ? "total-row" : null },
+    el(total ? "th" : "td", total ? { scope: "row" } : {}, label),
+    money(month.savingsInterestPaid), money(month.overdraftInterest), money(month.loanInterest),
+    money(month.cardInterest), money(month.earned), money(month.net));
+  return el("div", { class: "panel" },
+    el("div", { class: "panel-head" },
+      el("div", {},
+        el("h2", {}, "Interest and fees"),
+        el("p", { class: "muted" }, "Interest the bank paid on savings, and took on overdrafts, loans and credit cards. Net is what it took less what it paid.")),
+      el("div", { class: "button-row" }, el("label", {}, "Year ", picker), csv,
+        el("button", { type: "button", onclick: closeReport }, "Close"))),
+    data
+      ? el("div", { class: "table-wrap" }, el("table", {},
+          el("thead", {}, el("tr", {},
+            el("th", { scope: "col" }, "Month"),
+            el("th", { scope: "col", class: "right" }, "Savings interest paid"),
+            el("th", { scope: "col", class: "right" }, "Overdraft interest"),
+            el("th", { scope: "col", class: "right" }, "Loan interest"),
+            el("th", { scope: "col", class: "right" }, "Card interest"),
+            el("th", { scope: "col", class: "right" }, "Taken in"),
+            el("th", { scope: "col", class: "right" }, "Net"))),
+          el("tbody", {}, ...data.months.map((month) => row(month, monthLabel(month.month, "long")))),
+          el("tfoot", {}, row(data.total, `Total ${year}`, true))))
+      : null);
+}
+
 async function openFlagBoard(filter = state.flagBoard?.filter ?? "OPEN", page = 0) {
   state.findAccount = false;
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
   state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   const status = filter === "ALL" ? "" : `&status=${filter}`;
   let flags = { content: [], page: null };
@@ -2771,6 +2871,7 @@ function closeFlagBoard() {
   selectionVersion++;
   state.flagBoard = null;
   state.dashboard = null;
+  state.report = null;
   state.detailError = null;
   renderDetail();
 }
@@ -3993,8 +4094,10 @@ $("home").onclick = async (event) => {
     state.help = null;
     state.loanBoard = null;
     state.dashboard = null;
+    state.report = null;
     state.flagBoard = null;
     state.dashboard = null;
+    state.report = null;
     closeCustomer();
   } else {
     // Fetched again, so balances are up to date.

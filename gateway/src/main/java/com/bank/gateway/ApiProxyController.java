@@ -156,7 +156,7 @@ public class ApiProxyController {
                 || path.equals("/api/payees") || path.startsWith("/api/payees/")
                 || path.equals("/api/money-requests") || path.startsWith("/api/money-requests/")
                 || path.equals("/api/payment-flags") || path.startsWith("/api/payment-flags/")
-                || path.equals("/api/dashboard")) {
+                || path.equals("/api/dashboard") || path.startsWith("/api/reports/")) {
             return accountUrl;
         }
         return null;

@@ -70,8 +70,8 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/money-requests", "/api/money-requests/split",
                         "/api/money-requests/*/pay",
                         "/api/money-requests/*/decline", "/api/money-requests/*/cancel").hasRole("CUSTOMER")
-                // The dashboard is for staff.
-                .requestMatchers("/api/dashboard").hasRole("STAFF")
+                // The dashboard and reports are for staff.
+                .requestMatchers("/api/dashboard", "/api/reports/**").hasRole("STAFF")
                 // Flagged payments are for staff to review.
                 .requestMatchers("/api/payment-flags", "/api/payment-flags/**").hasRole("STAFF")
                 // Payees: customers and staff both save, list and remove them. PayeeService checks

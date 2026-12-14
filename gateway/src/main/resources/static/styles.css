@@ -806,3 +806,6 @@ button.tile-dashboard:hover:not(:disabled) { background: var(--sky-soft); }
 .note-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .note-foot .button-row { margin-left: auto; }
+.tile-report { background: var(--positive-soft); color: var(--positive); }
+button.tile-report:hover:not(:disabled) { background: var(--positive-soft); }
+.total-row th, .total-row td { font-weight: 700; border-top: 2px solid var(--border); }

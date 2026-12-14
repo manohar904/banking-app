@@ -12,6 +12,7 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublisher;
@@ -696,6 +697,23 @@ class GatewayTest {
         assertThat(auth.signInReports).singleElement().satisfies(report -> assertThat(report)
                 .contains(NewDeviceCheck.hash(given))
                 .doesNotContain(NewDeviceCheck.hash("not-one-of-ours")));
+    }
+
+    @Test
+    void aPayQrCodeIsDrawnOnlyForSignedInPeopleAndOnlyForPayLinks() throws Exception {
+        String link = URLEncoder.encode("https://bank.example/#pay=123456789012&amount=12.50", StandardCharsets.UTF_8);
+        assertThat(browser.get("/api/pay-qr?link=" + link).statusCode()).as("needs sign-in").isEqualTo(401);
+
+        assertThat(browser.signIn().statusCode()).isEqualTo(204);
+        HttpResponse<String> drawn = browser.get("/api/pay-qr?link=" + link);
+        assertThat(drawn.statusCode()).isEqualTo(200);
+        assertThat(drawn.headers().firstValue("Content-Type")).hasValueSatisfying(type -> assertThat(type)
+                .startsWith("image/svg+xml"));
+        assertThat(drawn.body()).startsWith("<svg").contains("<path");
+
+        String elsewhere = URLEncoder.encode("https://evil.example/login", StandardCharsets.UTF_8);
+        assertThat(browser.get("/api/pay-qr?link=" + elsewhere).statusCode()).isEqualTo(400);
+        assertThat(accounts.lastPath.get()).as("never forwarded").isNull();
     }
 
     @Test

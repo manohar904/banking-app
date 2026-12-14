@@ -738,6 +738,72 @@ function savingsGoalSection(account, goal) {
     detail);
 }
 
+/* ---------- Pay by QR code ---------- */
+
+/** The link a QR code holds: this app, opened on a pay form for the account, perhaps with an amount. */
+function payLink(accountNumber, amount) {
+  return `${window.location.origin}/#pay=${accountNumber}${amount ? `&amount=${amount}` : ""}`;
+}
+
+let qrAccount = null;
+let qrTimer;
+
+function openQrDialog(account) {
+  qrAccount = account;
+  const form = $("qr-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("qr-account").textContent = `${accountName(account)} ${account.accountNumber}`;
+  updateQr();
+  $("qr-dialog").showModal();
+}
+
+/** Redraws the code a moment after the amount stops changing. An amount that isn't valid yet is left out. */
+function updateQr() {
+  clearTimeout(qrTimer);
+  qrTimer = setTimeout(() => {
+    const form = $("qr-form");
+    const typed = form.elements.amount.value.trim().replace(/,/g, "");
+    const valid = typed === "" || (AMOUNT_PATTERN.test(typed) && Number(typed) > 0);
+    form.querySelector("[data-error-for=amount]").textContent = valid ? "" : "Enter an amount above zero, with at most 2 decimals.";
+    const link = payLink(qrAccount.accountNumber, valid ? typed : "");
+    $("qr-image").src = `/api/pay-qr?link=${encodeURIComponent(link)}`;
+    $("qr-link").value = link;
+    $("qr-caption").textContent = valid && typed
+      ? `Scanning this pays ${moneyFormat.format(typed)} into this account.`
+      : "Scanning this pays into this account. The person paying chooses the amount.";
+  }, 300);
+}
+
+/** Read from the address once at start: who to pay, from a scanned code. Removed from the address bar straight away. */
+const payLinkMatch = window.location.hash.match(/^#pay=(\d{12})(?:&amount=(\d{1,17}(?:\.\d{1,2})?))?$/);
+let pendingPay = payLinkMatch ? { accountNumber: payLinkMatch[1], amount: payLinkMatch[2] ?? "" } : null;
+if (payLinkMatch) history.replaceState(null, "", window.location.pathname);
+
+let payingLink = null;
+
+/** After sign-in: a customer who opened a pay link is asked which account to pay from. Staff can't send this way. */
+function openPayLinkDialog() {
+  if (!pendingPay || isStaff()) return;
+  payingLink = pendingPay;
+  pendingPay = null;
+  const form = $("pay-link-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  const own = state.accounts.filter((account) => account.accountNumber !== payingLink.accountNumber);
+  if (!own.length) {
+    toast("You have no account to pay from.", "error");
+    return;
+  }
+  form.elements.fromAccountId.replaceChildren(...own.map((account) =>
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.available ?? account.balance)})`)));
+  $("pay-link-to").textContent = otherAccountText(payingLink.accountNumber);
+  form.elements.amount.value = payingLink.amount;
+  $("pay-link-dialog").showModal();
+}
+
 /* ---------- Savings pots ---------- */
 
 /** The savings account's pots: money put aside inside it, each with what is in it and how close to its target. */
@@ -1097,6 +1163,7 @@ function accountPanel() {
       el("div", { class: "button-row" },
         el("button", { type: "button", onclick: () => openNicknameDialog(account) },
           account.nickname ? "Rename" : "Name this account"),
+        isStaff() ? null : el("button", { type: "button", onclick: () => openQrDialog(account) }, "Get paid by QR"),
         isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null)),
     el("div", { class: `balance-card balance-${account.type.toLowerCase()}` },
       el("p", { class: "balance-label" }, "Balance"),
@@ -3293,6 +3360,7 @@ async function showApp(user) {
     await loadCustomers();
   } else {
     await selectCustomer(user.customerId);
+    openPayLinkDialog();
   }
 }
 
@@ -3828,6 +3896,35 @@ $("round-up-form").onsubmit = (event) => {
     });
     toast("Round-ups saved.");
     await selectAccount(account.id);
+  });
+};
+
+$("qr-form").elements.amount.addEventListener("input", updateQr);
+$("qr-form").onsubmit = (event) => event.preventDefault();
+
+$("qr-copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("qr-link").value);
+    toast("Link copied. Send it to the person paying you.");
+  } catch {
+    $("qr-link").select(); // Copying isn't allowed here; selected, so it can be copied by hand.
+  }
+};
+
+$("pay-link-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const to = payingLink.accountNumber;
+  submitDialog($("pay-link-dialog"), form, async () => {
+    const from = Number(form.elements.fromAccountId.value);
+    // As a string, so no cents are lost on the way.
+    await api(`/api/accounts/${from}/transfer`, {
+      method: "POST",
+      body: { toAccountNumber: to, amount: form.elements.amount.value.trim().replace(/,/g, "") },
+    });
+    toast(`Paid ${moneyFormat.format(form.elements.amount.value.trim().replace(/,/g, ""))} to ${to}.`);
+    await selectCustomer(state.customer.id);
+    await selectAccount(from);
   });
 };
 

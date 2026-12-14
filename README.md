@@ -575,6 +575,21 @@ Removing a payee doesn't change scheduled payments to that account. The API is `
 `account-service`: `GET` lists (`customerId=` for staff), `POST` saves (`customerId` in the body for staff),
 `DELETE /{id}` removes. The audit log names them `payee-<id>` and keeps the names out.
 
+### Pay by QR code
+
+On their account's page a customer can **Get paid by QR**: a QR code, with an amount if they type one, holding a
+link to this app (`https://<address>/#pay=<account number>&amount=<amount>`), and the same link to copy and
+send. Anyone with an account at the bank who scans it with their phone's camera opens the app; after signing in
+(the link waits through the sign-in page) they see **Pay by QR code** with the account to pay and the amount filled
+in, pick the account to pay from and send it. It is an ordinary transfer: the daily limit, flags and everything
+else apply as usual. The address is removed from the browser's address bar as soon as it is read. Staff are not
+offered it.
+
+The page builds the link from the address it was opened at, so the code works wherever the app is reached
+(the Tailscale name, a real domain or localhost). The gateway draws it as an SVG at `GET /api/pay-qr?link=`
+(signed-in people only, never forwarded to a service), with ZXing, and only for links of that exact shape, so
+it can't be used to draw codes pointing elsewhere.
+
 ### Money requests
 
 A customer can ask another customer for money with **Request money** under **Money requests**: the other

@@ -165,6 +165,16 @@ code never goes into events, logs or the audit log (which records `TRANSFER_CODE
 the customer is told at once and nothing is sent. Transfers to their own accounts, transfers staff send,
 scheduled payments and paying money requests never need one.
 
+**New payees are held back at first.** For 24 hours (`NEW_PAYEE_COOLING_OFF_HOURS`; 0 turns it off) after a
+customer first pays an account, or saves it as a payee, they can send it at most 250.00 in total
+(`NEW_PAYEE_LIMIT`) from the app. A transfer over that gets a 422 saying how much is left and when they can send
+more. Someone who took over the sign-in, or talked the customer into paying a stranger, can't empty the account
+in one go, and the customer has time to notice the emails. Saving a payee starts the clock, so a payee saved a
+day ahead can be paid in full. The customer's own accounts and joint accounts they hold are never new; staff
+transfers, scheduled payments and paying money requests are not held back. It is worked out from the ledger and
+the payees, with no table of its own. (So a first payment of 300.00 or more to a new account, which flags it,
+now only happens through those other routes.)
+
 ### Audit log
 
 Every change that produces an event also gets an `audit_log` row saying who did it, in the same database

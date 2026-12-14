@@ -35,17 +35,21 @@ public class CustomerTransfers {
     private final PaymentFlags paymentFlags;
     /** Large transfers need an emailed code. */
     private final TransferConfirmations confirmations;
+    /** New payees can only be sent a little at first. */
+    private final NewPayeeCoolingOff coolingOff;
     private final BigDecimal dailyLimit;
     private final Clock clock;
 
     CustomerTransfers(AccountService accountService, RetiredCustomers customerLock, JdbcTemplate jdbc,
             AccountRepository accountRepository, PaymentFlags paymentFlags, TransferConfirmations confirmations,
+            NewPayeeCoolingOff coolingOff,
             @Value("${bank.transfers.customer-daily-limit}") BigDecimal dailyLimit,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.accountService = accountService;
         this.accountRepository = accountRepository;
         this.paymentFlags = paymentFlags;
         this.confirmations = confirmations;
+        this.coolingOff = coolingOff;
         this.customerLock = customerLock;
         this.jdbc = jdbc;
         this.dailyLimit = dailyLimit;
@@ -79,6 +83,7 @@ public class CustomerTransfers {
      */
     @Transactional(noRollbackFor = {TransferCodeRequiredException.class, WrongTransferCodeException.class})
     public AccountResponse sendFromApp(Long customerId, Long fromAccountId, TransferRequest request) {
+        coolingOff.check(customerId, request.toAccountNumber(), request.amount());
         if (confirmations.needed(customerId, request.toAccountNumber(), request.amount())) {
             if (request.confirmationId() == null || request.code() == null) {
                 checkBeforeSendingACode(customerId, fromAccountId, request);

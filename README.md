@@ -353,6 +353,11 @@ Customers (and staff) can download statements as PDF files from the app:
   money out, money in and balance. Amounts are plain numbers (`1234.50`) so they can be added up; the file
   is UTF-8 with a byte order mark and CRLF line ends, and text a spreadsheet would run as a formula is
   kept as text. API: `GET /api/accounts/{id}/statement.csv?month=YYYY-MM`.
+- **Accounts, for the year:** pick a year and press **Download year-end statement** for one PDF covering the
+  whole year (or the year so far): the balance at the start and end, money in, money out and interest earned,
+  then a line per month with the same figures and the balance at its end. Useful for tax returns. The last
+  seven years the account was open can be picked, last year first. API:
+  `GET /api/accounts/{id}/statement/year?year=YYYY`.
 - **Credit cards:** each statement in a card's list has a **PDF** button. The PDF lists every purchase,
   payment and interest charge since the statement before, adding up from what was owed then to what is
   owed now, with the minimum payment and due date. API: `GET /api/cards/{id}/statements/{statementId}/pdf`.

@@ -1731,6 +1731,40 @@ function accountStatementForm(account) {
           `statement-${account.accountNumber}-${month.value}.pdf`);
       },
     }, el("label", {}, "Month", month), pdfButton, csvButton),
+    error,
+    yearEndStatementForm(account));
+}
+
+/** The whole year in one PDF, for tax and records: each year since the account was opened, newest first. */
+function yearEndStatementForm(account) {
+  const thisYear = new Date().getFullYear();
+  const opened = new Date(account.createdAt).getFullYear();
+  const years = [];
+  for (let year = thisYear; year >= Math.max(opened, thisYear - 6); year--) years.push(year);
+  const year = el("select", { "aria-label": "Year" }, ...years.map((value) =>
+    el("option", { value }, value === thisYear ? `${value} (so far)` : String(value))));
+  // Last year first once it is over, as that is the one people usually want.
+  if (years.includes(thisYear - 1)) year.value = String(thisYear - 1);
+  const error = el("span", { class: "field-error", role: "alert" });
+  const button = el("button", { type: "submit" }, "Download year-end statement");
+  return el("div", {},
+    el("form", {
+      class: "money-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        button.disabled = true;
+        try {
+          await download(`/api/accounts/${account.id}/statement/year?year=${year.value}`,
+            `year-end-statement-${account.accountNumber}-${year.value}.pdf`);
+        } catch (failure) {
+          error.textContent = failure.message;
+        }
+        button.disabled = false;
+      },
+    }, el("label", {}, "Year", year), button),
+    el("p", { class: "muted" }, "Money in and out, interest earned and the balance, for the whole year and month by month."),
     error);
 }
 

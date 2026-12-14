@@ -32,6 +32,7 @@ public class AccountStatements {
 
     private static final Set<TransactionType> MONEY_OUT = TransactionType.MONEY_OUT;
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ROOT);
+    private static final DateTimeFormatter FULL_MONTH = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH);
 
     /** A statement as a file. */
     public record File(String name, byte[] content) {
@@ -97,6 +98,90 @@ public class AccountStatements {
                 .summary(soFar ? "Balance now" : "Balance at the end", StatementPdf.money(closing))
                 .footnote("If anything here looks wrong, please contact the bank through Help.");
         return new File("statement-" + account.getAccountNumber() + "-" + month + ".pdf", pdf.toBytes());
+    }
+
+    /**
+     * The account's year in one PDF, for tax returns and record keeping: the balance at the start and end, money
+     * in and out, and interest earned, in total and month by month. The year still going shows the year so far.
+     * A year before the account was opened or still to come is a 400. Who may see the account is checked by the
+     * caller.
+     */
+    public File forYear(Long accountId, int year) {
+        Account account = accounts.findById(accountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found."));
+        ZoneId zone = clock.getZone();
+        LocalDate today = LocalDate.now(clock);
+        int opened = account.getCreatedAt().atZone(zone).getYear();
+        if (year > today.getYear()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "There is no statement for a year still to come.");
+        }
+        if (year < opened) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The account was opened in " + opened + ".");
+        }
+        boolean soFar = year == today.getYear();
+        Instant from = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant();
+        Instant until = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant();
+        BigDecimal opening = ledger.findFirstByAccountIdAndCreatedAtLessThanOrderByIdDesc(accountId, from)
+                .map(AccountTransaction::getBalanceAfter).orElse(BigDecimal.ZERO.setScale(2));
+        List<AccountTransaction> entries =
+                ledger.findByAccountIdAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderById(accountId, from, until);
+
+        StatementPdf pdf = new StatementPdf("Year-end statement " + year);
+        customerService.nameOf(account.getCustomerId()).ifPresent(name -> pdf.detail("Name", name));
+        LocalDate lastDay = soFar ? today : LocalDate.of(year, 12, 31);
+        pdf.detail("Account", account.getAccountNumber() + " (" + typeName(account.getType()) + ")")
+                .detail("Period", StatementPdf.day(LocalDate.of(year, 1, 1)) + " to " + StatementPdf.day(lastDay)
+                        + (soFar ? " (year so far)" : ""))
+                .detail("Made on", StatementPdf.day(today))
+                .table("Month by month", "No money moved in or out of the account this year.",
+                        new Column("Month", 1.6f, false), new Column("Money in", 1.3f, true),
+                        new Column("Money out", 1.3f, true), new Column("Interest earned", 1.3f, true),
+                        new Column("Balance at the end", 1.5f, true));
+
+        BigDecimal in = BigDecimal.ZERO.setScale(2);
+        BigDecimal out = BigDecimal.ZERO.setScale(2);
+        BigDecimal interest = BigDecimal.ZERO.setScale(2);
+        BigDecimal balance = opening;
+        int next = 0;
+        for (int number = 1; number <= 12; number++) {
+            YearMonth month = YearMonth.of(year, number);
+            if (month.isAfter(YearMonth.from(lastDay))) {
+                break;
+            }
+            Instant end = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant();
+            BigDecimal monthIn = BigDecimal.ZERO.setScale(2);
+            BigDecimal monthOut = BigDecimal.ZERO.setScale(2);
+            BigDecimal monthInterest = BigDecimal.ZERO.setScale(2);
+            boolean moved = false;
+            while (next < entries.size() && entries.get(next).getCreatedAt().isBefore(end)) {
+                AccountTransaction entry = entries.get(next++);
+                moved = true;
+                if (MONEY_OUT.contains(entry.getType())) {
+                    monthOut = monthOut.add(entry.getAmount());
+                } else {
+                    monthIn = monthIn.add(entry.getAmount());
+                }
+                if (entry.getType() == TransactionType.INTEREST) {
+                    monthInterest = monthInterest.add(entry.getAmount());
+                }
+                balance = entry.getBalanceAfter();
+            }
+            in = in.add(monthIn);
+            out = out.add(monthOut);
+            interest = interest.add(monthInterest);
+            if (moved || !month.isBefore(YearMonth.from(account.getCreatedAt().atZone(zone)))) {
+                pdf.row(FULL_MONTH.format(month), StatementPdf.money(monthIn), StatementPdf.money(monthOut),
+                        StatementPdf.money(monthInterest), StatementPdf.money(balance));
+            }
+        }
+        pdf.summary("Balance at the start", StatementPdf.money(opening))
+                .summary("Money in", StatementPdf.money(in))
+                .summary("Money out", StatementPdf.money(out))
+                .summary("Interest earned", StatementPdf.money(interest))
+                .summary(soFar ? "Balance now" : "Balance at the end", StatementPdf.money(balance))
+                .footnote("Interest earned is included in money in. Keep this statement for your records; if"
+                        + " anything here looks wrong, please contact the bank through Help.");
+        return new File("year-end-statement-" + account.getAccountNumber() + "-" + year + ".pdf", pdf.toBytes());
     }
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);

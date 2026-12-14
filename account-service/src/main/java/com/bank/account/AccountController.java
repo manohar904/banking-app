@@ -169,6 +169,14 @@ public class AccountController {
         return asDownload(file.name(), file.content());
     }
 
+    /** A whole year as a PDF: totals, interest earned and month by month. */
+    @PreAuthorize("@access.canViewAccount(authentication, #id)")
+    @GetMapping(value = "/{id}/statement/year", produces = StatementPdf.CONTENT_TYPE)
+    public ResponseEntity<byte[]> yearEndStatement(@PathVariable Long id, @RequestParam int year) {
+        AccountStatements.File file = accountStatements.forYear(id, year);
+        return asDownload(file.name(), file.content());
+    }
+
     /** The same month's entries as a CSV for spreadsheets, this month unless month=YYYY-MM says otherwise. */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
     @GetMapping(value = "/{id}/statement.csv", produces = StatementCsv.CONTENT_TYPE)

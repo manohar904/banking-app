@@ -494,6 +494,8 @@ td.wrap { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .audit-source { max-width: 260px; margin-top: 12px; }
 
 .txn { display: inline-flex; align-items: center; gap: 10px; }
+/* Something to do with one entry, such as saving its receipt. */
+.entry-action { margin-left: 10px; font-size: 0.85rem; }
 
 .txn-icon {
   display: grid;

@@ -796,6 +796,26 @@ function entryLabel(entry) {
   return titleCase(entry.type);
 }
 
+/** Saves a PDF receipt for one transfer. */
+function receiptButton(account, entry) {
+  return el("button", {
+    type: "button",
+    class: "link-button entry-action",
+    "aria-label": `Receipt for ${entryLabel(entry)}, ${moneyFormat.format(entry.amount)}`,
+    onclick: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await download(`/api/accounts/${account.id}/transactions/${entry.id}/receipt`, `receipt-${entry.id}.pdf`);
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    },
+  }, "Receipt");
+}
+
 function savingsInterestText(account) {
   const rate = account.annualInterestRate == null ? "Earns interest"
     : `Earns ${Number(account.annualInterestRate).toFixed(2)}% a year`;
@@ -1429,7 +1449,8 @@ function accountPanel() {
       el("td", {}, el("span", { class: "txn" },
         el("span", { class: `txn-icon ${isCredit ? "txn-in" : "txn-out"}`, "aria-hidden": "true" }, isCredit ? "↓" : "↑"),
         entryLabel(entry)),
-        entry.category ? categoryChip(account, entry) : null),
+        entry.category ? categoryChip(account, entry) : null,
+        ["TRANSFER_OUT", "TRANSFER_IN"].includes(entry.type) ? receiptButton(account, entry) : null),
       el("td", { class: `right number${isCredit ? " credit" : ""}` },
         `${isCredit ? "+" : "−"}${moneyFormat.format(entry.amount)}`),
       el("td", { class: "right number" }, moneyFormat.format(entry.balanceAfter)));

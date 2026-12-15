@@ -187,6 +187,39 @@ public class AccountStatements {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
 
     /**
+     * A receipt for one transfer sent or received, to show someone else: so it leaves out the balance, and names
+     * only this account's side. Both sides' receipts carry the same reference. Who may see the account is checked
+     * by the caller; an entry that is not on it is a 404, and one that is not a transfer a 400.
+     */
+    public File receipt(Long accountId, Long transactionId) {
+        AccountTransaction entry = ledger.findByIdAndAccountId(transactionId, accountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Transaction " + transactionId + " not found."));
+        boolean sent = entry.getType() == TransactionType.TRANSFER_OUT;
+        if (!sent && entry.getType() != TransactionType.TRANSFER_IN) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only transfers have a receipt.");
+        }
+        Account account = entry.getAccount();
+        String own = account.getAccountNumber();
+        String other = entry.getCounterpartyAccountNumber();
+        // On a joint account, the holder who sent it rather than always the owner.
+        Long person = sent && entry.getSentByCustomerId() != null ? entry.getSentByCustomerId() : account.getCustomerId();
+        var at = entry.getCreatedAt().atZone(clock.getZone());
+
+        StatementPdf pdf = new StatementPdf("Transfer receipt");
+        pdf.detail("Reference", entry.getTransferId().toString())
+                .detail("Date", StatementPdf.day(at.toLocalDate()) + ", " + TIME.format(at) + " ("
+                        + clock.getZone().getId() + ")");
+        customerService.nameOf(person).ifPresent(name -> pdf.detail(sent ? "Sent by" : "Received by", name));
+        pdf.detail("From account", sent ? own : other)
+                .detail("To account", sent ? other : own)
+                .summary("Amount", StatementPdf.money(entry.getAmount()))
+                .summary("Status", "Completed")
+                .footnote("The money moved at the time shown. If anything here looks wrong, please contact the bank"
+                        + " through Help and give the reference.");
+        return new File("receipt-" + at.toLocalDate() + "-" + transactionId + ".pdf", pdf.toBytes());
+    }
+
+    /**
      * The same month's entries as the PDF, as a CSV to open in a spreadsheet: one line per entry, oldest
      * first, with the date and time in the bank's time zone. Same checks as {@link #forMonth}.
      */

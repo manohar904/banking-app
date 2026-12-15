@@ -108,14 +108,16 @@ public final class StatementPdf {
             document.add(pairs(summary, true));
         }
 
-        Paragraph label = new Paragraph(tableTitle, BOLD);
-        label.setSpacingBefore(14);
-        label.setSpacingAfter(4);
-        document.add(label);
-        if (rows.isEmpty()) {
-            document.add(new Paragraph(emptyTable, TEXT));
-        } else {
-            document.add(entries());
+        if (!columns.isEmpty()) { // A receipt has no table.
+            Paragraph label = new Paragraph(tableTitle, BOLD);
+            label.setSpacingBefore(14);
+            label.setSpacingAfter(4);
+            document.add(label);
+            if (rows.isEmpty()) {
+                document.add(new Paragraph(emptyTable, TEXT));
+            } else {
+                document.add(entries());
+            }
         }
 
         if (!footnote.isBlank()) {

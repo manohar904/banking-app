@@ -18,6 +18,8 @@ public interface AccountTransactionRepository extends Repository<AccountTransact
 
     Page<AccountTransaction> findByAccountId(Long accountId, Pageable pageable);
 
+    Optional<AccountTransaction> findByIdAndAccountId(Long id, Long accountId);
+
     boolean existsByAccountId(Long accountId);
 
     /** The entries from one moment, up to but not including another, oldest first. */

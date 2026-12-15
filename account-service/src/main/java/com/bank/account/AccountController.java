@@ -200,6 +200,14 @@ public class AccountController {
         return asDownload(file.name(), file.content(), new MediaType("text", "csv", StandardCharsets.UTF_8));
     }
 
+    /** A receipt for one transfer, as a PDF. */
+    @PreAuthorize("@access.canViewAccount(authentication, #id)")
+    @GetMapping(value = "/{id}/transactions/{transactionId}/receipt", produces = StatementPdf.CONTENT_TYPE)
+    public ResponseEntity<byte[]> receipt(@PathVariable Long id, @PathVariable Long transactionId) {
+        AccountStatements.File file = accountStatements.receipt(id, transactionId);
+        return asDownload(file.name(), file.content());
+    }
+
     /** A PDF sent as an attachment, so the browser saves it under this name rather than showing it. */
     public static ResponseEntity<byte[]> asDownload(String name, byte[] content) {
         return asDownload(name, content, MediaType.APPLICATION_PDF);

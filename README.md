@@ -392,6 +392,10 @@ Customers (and staff) can download statements as PDF files from the app:
   then a line per month with the same figures and the balance at its end. Useful for tax returns. The last
   seven years the account was open can be picked, last year first. API:
   `GET /api/accounts/{id}/statement/year?year=YYYY`.
+- **One transfer:** **Receipt** beside a transfer in an account's list saves a one-page PDF to show someone:
+  a reference (the same on the sender's and the receiver's receipts), the date and time, the amount and both
+  account numbers. It names only the person on this side and never shows a balance. API:
+  `GET /api/accounts/{id}/transactions/{transactionId}/receipt`.
 - **Credit cards:** each statement in a card's list has a **PDF** button. The PDF lists every purchase,
   payment and interest charge since the statement before, adding up from what was owed then to what is
   owed now, with the minimum payment and due date. API: `GET /api/cards/{id}/statements/{statementId}/pdf`.

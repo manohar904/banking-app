@@ -206,6 +206,24 @@ public class CardService {
         return CardResponse.from(saved);
     }
 
+    /**
+     * Refunds a disputed purchase as far as something is still owed on the card, and takes back its cashback if
+     * that is not paid yet. Returns how much came off the card; the caller refunds the rest elsewhere, in the
+     * same database transaction.
+     */
+    public BigDecimal refund(Long cardId, Long purchaseId, BigDecimal amount) {
+        Card card = cards.findForUpdate(cardId).orElseThrow(() -> notFound(cardId));
+        BigDecimal used = card.refund(amount);
+        if (used.signum() > 0) {
+            Card saved = cards.saveAndFlush(card);
+            cardLedger.save(CardTransaction.refund(saved, used, clock.instant()));
+            events.record("CARD_REFUNDED", auditId(saved), Map.of("customerId", saved.getCustomerId(), "amount", used,
+                    "owedAfter", saved.getOwed()));
+        }
+        cashback.refunded(purchaseId);
+        return used;
+    }
+
     public CardResponse freeze(Authentication caller, Long id) {
         Card card = findForUpdate(caller, id);
         card.freeze();
@@ -330,6 +348,7 @@ public class CardService {
 
         BigDecimal purchases = BigDecimal.ZERO.setScale(2);
         BigDecimal payments = BigDecimal.ZERO.setScale(2);
+        BigDecimal refunds = BigDecimal.ZERO.setScale(2);
         StatementPdf pdf = new StatementPdf("Credit card statement");
         customerService.nameOf(card.getCustomerId()).ifPresent(name -> pdf.detail("Name", name));
         pdf.detail("Card", "**** **** **** " + card.getLastFour())
@@ -341,9 +360,12 @@ public class CardService {
                         new Column("Charged", 1.3f, true), new Column("Paid", 1.3f, true),
                         new Column("Owed", 1.3f, true));
         for (CardTransaction entry : entries) {
-            boolean isPayment = entry.getType() == CardTransaction.Type.PAYMENT;
-            if (isPayment) {
+            boolean isPayment = entry.getType() == CardTransaction.Type.PAYMENT
+                    || entry.getType() == CardTransaction.Type.REFUND;
+            if (entry.getType() == CardTransaction.Type.PAYMENT) {
                 payments = payments.add(entry.getAmount());
+            } else if (entry.getType() == CardTransaction.Type.REFUND) {
+                refunds = refunds.add(entry.getAmount());
             } else if (entry.getType() == CardTransaction.Type.PURCHASE) {
                 purchases = purchases.add(entry.getAmount());
             }
@@ -353,6 +375,7 @@ public class CardService {
                         ? "Payment from account " + StatementPdf.ending(numbers.get(entry.getAccountId()))
                         : "Payment";
                 case INTEREST -> "Interest";
+                case REFUND -> "Refund of a disputed purchase";
             };
             pdf.row(StatementPdf.day(LocalDate.ofInstant(entry.getCreatedAt(), clock.getZone())), what,
                     isPayment ? "" : StatementPdf.money(entry.getAmount()),
@@ -362,8 +385,11 @@ public class CardService {
         pdf.summary("Owed at the last statement", StatementPdf.money(previousBalance))
                 .summary("Purchases", StatementPdf.money(purchases))
                 .summary("Interest", StatementPdf.money(statement.getInterest()))
-                .summary("Payments", StatementPdf.money(payments))
-                .summary("Owed now", StatementPdf.money(statement.getBalance()))
+                .summary("Payments", StatementPdf.money(payments));
+        if (refunds.signum() > 0) {
+            pdf.summary("Refunds", StatementPdf.money(refunds));
+        }
+        pdf.summary("Owed now", StatementPdf.money(statement.getBalance()))
                 .summary("Minimum payment", StatementPdf.money(statement.getMinimumPayment())
                         + ", due by " + StatementPdf.day(statement.getDueOn()))
                 .footnote("Pay the whole amount owed by the due date and no interest is added. "

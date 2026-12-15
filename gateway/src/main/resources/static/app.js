@@ -32,6 +32,8 @@ function resetState() {
     loans: [],
     scheduled: [],
     moneyRequests: { received: [], sent: [] },
+    disputes: [],
+    disputeBoard: null,
     payees: [],
     loan: null,
     cards: [],
@@ -239,6 +241,7 @@ async function openAuditLog(source = "accounts", page = 0) {
   state.dashboard = null;
   state.report = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   state.report = null;
   const version = ++selectionVersion;
@@ -289,11 +292,12 @@ async function selectCustomer(id) {
   state.dashboard = null;
   state.report = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   state.report = null;
   const version = ++selectionVersion;
   try {
-    const [customer, accounts, loans, cards, scheduled, payees, moneyRequests] = await Promise.all([
+    const [customer, accounts, loans, cards, scheduled, payees, moneyRequests, disputes] = await Promise.all([
       api(`/api/customers/${id}`),
       fetchAllAccounts(id),
       fetchLoans(id),
@@ -301,6 +305,7 @@ async function selectCustomer(id) {
       fetchScheduled(id),
       fetchPayees(id),
       fetchMoneyRequests(id),
+      fetchDisputes(id),
     ]);
     if (version !== selectionVersion) return;
     state.customer = customer;
@@ -310,6 +315,7 @@ async function selectCustomer(id) {
     state.scheduled = scheduled;
     state.payees = payees;
     state.moneyRequests = moneyRequests;
+    state.disputes = disputes;
     state.notes = isStaff() ? await fetchNotes(id) : null;
     if (version !== selectionVersion) return;
     state.account = null;
@@ -437,6 +443,8 @@ function welcomePanel() {
         el("strong", {}, "Help requests"), el("span", {}, "Answer customers' questions.")),
       el("button", { type: "button", class: "welcome-tile tile-flags", onclick: () => openFlagBoard() },
         el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual.")),
+      el("button", { type: "button", class: "welcome-tile tile-disputes", onclick: () => openDisputeBoard() },
+        el("strong", {}, "Disputes"), el("span", {}, "Decide on payments customers reported.")),
       el("button", { type: "button", class: "welcome-tile tile-dashboard", onclick: () => openDashboard() },
         el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing.")),
       el("button", { type: "button", class: "welcome-tile tile-report", onclick: () => openReport() },
@@ -463,6 +471,7 @@ function openFindAccount() {
   state.dashboard = null;
   state.report = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   state.report = null;
   state.customer = null;
@@ -564,6 +573,10 @@ function renderDetail() {
     detail.replaceChildren(...[error, flagBoardPanel()].filter(Boolean));
     return;
   }
+  if (state.disputeBoard) {
+    detail.replaceChildren(...[error, disputeBoardPanel()].filter(Boolean));
+    return;
+  }
   if (state.dashboard) {
     detail.replaceChildren(...[error, dashboardPanel()].filter(Boolean));
     return;
@@ -649,6 +662,7 @@ function customerPanel() {
       ? el("ul", { class: "account-list" }, ...accountItems)
       : el("p", { class: "empty" }, "This customer has no accounts yet."),
     ...cardsSection(),
+    ...disputesSection(),
     ...moneyRequestsSection(),
     ...scheduledSection(),
     ...payeesSection(),
@@ -799,6 +813,7 @@ function entryLabel(entry) {
   if (entry.type === "CASHBACK") return "Card cashback";
   if (entry.type === "FIXED_DEPOSIT_OUT") return "Fixed deposit opened";
   if (entry.type === "FIXED_DEPOSIT_IN") return "Fixed deposit paid out";
+  if (entry.type === "REFUND") return "Refund of a disputed payment";
   return titleCase(entry.type);
 }
 
@@ -1514,14 +1529,18 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN", "REFUND"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
         el("span", { class: `txn-icon ${isCredit ? "txn-in" : "txn-out"}`, "aria-hidden": "true" }, isCredit ? "↓" : "↑"),
         entryLabel(entry)),
         entry.category ? categoryChip(account, entry) : null,
-        ["TRANSFER_OUT", "TRANSFER_IN"].includes(entry.type) ? receiptButton(account, entry) : null),
+        el("div", { class: "entry-actions" },
+        ["TRANSFER_OUT", "TRANSFER_IN"].includes(entry.type) ? receiptButton(account, entry) : null,
+        // Money sent to another of one's own accounts can simply be sent back.
+        entry.type === "TRANSFER_OUT" && !state.accounts.some((own) => own.accountNumber === entry.counterpartyAccountNumber)
+          ? reportButton("TRANSFER", entry, entryLabel(entry)) : null)),
       el("td", { class: `right number${isCredit ? " credit" : ""}` },
         `${isCredit ? "+" : "−"}${moneyFormat.format(entry.amount)}`),
       el("td", { class: "right number" }, moneyFormat.format(entry.balanceAfter)));
@@ -1608,6 +1627,7 @@ const SEARCH_KINDS = [
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
   ["CASHBACK", "Card cashback", [["type", "CASHBACK"]]],
   ["FIXED_DEPOSIT", "Fixed deposits", [["type", "FIXED_DEPOSIT_OUT"], ["type", "FIXED_DEPOSIT_IN"]]],
+  ["REFUND", "Refunds", [["type", "REFUND"]]],
   ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
 ];
 
@@ -2194,6 +2214,7 @@ async function openHelp(filter = state.help?.filter ?? "WAITING_FOR_BANK", page 
   state.dashboard = null;
   state.report = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   state.report = null;
   const version = ++selectionVersion;
@@ -2663,6 +2684,7 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
   state.audit = null;
   state.help = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   state.report = null;
   const version = ++selectionVersion;
@@ -2701,6 +2723,7 @@ function closeLoanBoard() {
   state.dashboard = null;
   state.report = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   state.report = null;
   state.detailError = null;
@@ -2769,6 +2792,7 @@ async function openDashboard() {
   state.help = null;
   state.loanBoard = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.report = null;
   const version = ++selectionVersion;
   let figures = null;
@@ -2823,6 +2847,7 @@ function dashboardPanel() {
   if (!figures) return el("div", { class: "panel" }, head);
   const needsAction = [
     statTile("Flagged payments to review", count(figures.openFlags), null, figures.openFlags > 0 ? "To review" : null),
+    statTile("Disputes to decide", count(figures.openDisputes), null, figures.openDisputes > 0 ? "To decide" : null),
     statTile("Loan requests waiting", count(figures.loanRequestsWaiting), null, figures.loanRequestsWaiting > 0 ? "To decide" : null),
     statTile("Help requests waiting", count(helpWaiting), null, helpWaiting > 0 ? "To answer" : null),
     statTile("Overdrawn accounts", count(figures.overdrawnAccounts), `overdrawn by ${moneyFormat.format(figures.overdrawnBy)} in total`),
@@ -2866,6 +2891,7 @@ async function openReport(year = state.report?.year ?? new Date().getFullYear())
   state.help = null;
   state.loanBoard = null;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   const version = ++selectionVersion;
   let data = null;
@@ -2966,6 +2992,7 @@ async function openFlagBoard(filter = state.flagBoard?.filter ?? "OPEN", page = 
 function closeFlagBoard() {
   selectionVersion++;
   state.flagBoard = null;
+  state.disputeBoard = null;
   state.dashboard = null;
   state.report = null;
   state.detailError = null;
@@ -3027,6 +3054,162 @@ function openFlagReview(flag, outcome) {
   form.querySelector('[type="submit"]').textContent = outcome === "FRAUD" ? "Mark as fraud" : "Looks fine";
   form.querySelector('[type="submit"]').classList.toggle("danger", outcome === "FRAUD");
   $("flag-review-dialog").showModal();
+}
+
+/* ---------- Disputes: payments a customer reports ---------- */
+
+const DISPUTE_FILTERS = { OPEN: "Waiting for a decision", REFUNDED: "Refunded", REJECTED: "Not refunded", ALL: "All" };
+const DISPUTE_REASONS = {
+  NOT_ME: "It wasn't me",
+  WRONG_AMOUNT: "The amount is wrong",
+  NOT_RECEIVED: "What I paid for never arrived",
+  PAID_TWICE: "I was charged twice",
+  OTHER: "Something else",
+};
+const DISPUTE_DAYS = 120;
+
+async function fetchDisputes(customerId) {
+  try {
+    return (await api(`/api/disputes?customerId=${customerId}&size=100`)).content;
+  } catch {
+    // The rest of the customer's page still works without them.
+    return [];
+  }
+}
+
+function disputeBadge(dispute) {
+  if (dispute.status === "REFUNDED") return el("span", { class: "badge badge-money" }, "Refunded");
+  if (dispute.status === "REJECTED") return el("span", { class: "badge badge-off" }, "Not refunded");
+  return el("span", { class: "badge badge-security" }, "Being looked into");
+}
+
+const disputeWhat = (dispute) => dispute.kind === "CARD"
+  ? `${dispute.merchant}, card ending ${dispute.cardEnding}`
+  : `Transfer from ${dispute.accountNumber} to ${dispute.toAccountNumber}`;
+
+/** Beside a payment: how its report is going, or for the customer a button to report it. */
+function reportButton(kind, entry, label) {
+  const reported = state.disputes.find((dispute) => dispute.kind === kind && dispute.transactionId === entry.id);
+  if (reported) return el("span", { class: "entry-action" }, disputeBadge(reported));
+  const tooOld = Date.now() - new Date(entry.createdAt).getTime() > DISPUTE_DAYS * 86_400_000;
+  if (isStaff() || tooOld) return null;
+  return el("button", {
+    type: "button",
+    class: "link-button entry-action",
+    "aria-label": `Report a problem with ${label}, ${moneyFormat.format(entry.amount)}`,
+    onclick: () => openDisputeDialog(kind, entry, label),
+  }, "Report a problem");
+}
+
+let reportingPayment = null;
+
+function openDisputeDialog(kind, entry, label) {
+  reportingPayment = { kind, entry };
+  const form = $("dispute-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("dispute-message").textContent = `${label}: ${moneyFormat.format(entry.amount)} on ${dateFormat.format(new Date(entry.createdAt))}.`;
+  $("dispute-dialog").showModal();
+}
+
+/** What the customer has reported; left out when there is nothing. */
+function disputesSection() {
+  if (!state.disputes.length) return [];
+  return [
+    el("div", { class: "panel-head spaced-top" }, el("h3", {}, "Reported payments")),
+    el("ul", { class: "flag-list" }, ...state.disputes.map((dispute) => el("li", { class: "flag-item" },
+      el("div", { class: "flag-main" },
+        el("span", {}, disputeWhat(dispute)),
+        el("span", { class: "money" }, moneyFormat.format(dispute.amount)),
+        disputeBadge(dispute)),
+      el("small", { class: "muted block" },
+        `${DISPUTE_REASONS[dispute.reason] ?? dispute.reason} · reported ${dateFormat.format(new Date(dispute.createdAt))}`),
+      dispute.answer ? el("p", {}, `The bank's answer: ${dispute.answer}`) : null))),
+  ];
+}
+
+async function openDisputeBoard(filter = state.disputeBoard?.filter ?? "OPEN", page = 0) {
+  Object.assign(state, {
+    findAccount: false, audit: null, help: null, loanBoard: null, flagBoard: null, dashboard: null, report: null,
+  });
+  const version = ++selectionVersion;
+  const status = filter === "ALL" ? "" : `&status=${filter}`;
+  let disputes = { content: [], page: null };
+  let failure = null;
+  try {
+    disputes = await api(`/api/disputes?page=${page}&size=${HELP_PAGE_SIZE}${status}`);
+  } catch (error) {
+    failure = error.message;
+  }
+  if (version !== selectionVersion) return;
+  Object.assign(state, {
+    disputeBoard: { filter, disputes }, customer: null, account: null, loan: null, detailError: failure,
+  });
+  renderCustomers();
+  renderDetail();
+}
+
+function closeDisputeBoard() {
+  selectionVersion++;
+  state.disputeBoard = null;
+  state.detailError = null;
+  renderDetail();
+}
+
+function disputeBoardPanel() {
+  const { filter, disputes } = state.disputeBoard;
+  const select = el("select", { name: "filter", "aria-label": "Which disputes" },
+    ...Object.entries(DISPUTE_FILTERS).map(([value, label]) => el("option", { value }, label)));
+  select.value = filter;
+  select.addEventListener("change", () => openDisputeBoard(select.value));
+  const items = disputes.content.map((dispute) => el("li", { class: "flag-item" },
+    el("div", { class: "flag-main" },
+      el("button", { type: "button", class: "link-button", onclick: () => selectCustomer(dispute.customerId) },
+        dispute.customerName ?? `Customer ${dispute.customerId}`),
+      el("span", { class: "money" }, moneyFormat.format(dispute.amount)),
+      disputeBadge(dispute)),
+    el("small", { class: "muted block" },
+      `${disputeWhat(dispute)} · paid ${dateFormat.format(new Date(dispute.paidAt))} · reported ${dateFormat.format(new Date(dispute.createdAt))}`),
+    el("div", { class: "flag-reasons" }, el("span", { class: "badge badge-off" }, DISPUTE_REASONS[dispute.reason] ?? dispute.reason)),
+    dispute.details ? el("p", {}, `“${dispute.details}”`) : null,
+    dispute.answer ? el("small", { class: "muted block" }, `Answer: ${dispute.answer}`) : null,
+    dispute.status === "OPEN"
+      ? el("div", { class: "button-row" },
+          el("button", { type: "button", onclick: () => openDisputeDecision(dispute, "REFUNDED") }, "Refund"),
+          el("button", { type: "button", class: "danger", onclick: () => openDisputeDecision(dispute, "REJECTED") }, "Don't refund"))
+      : null));
+  return el("div", { class: "panel" },
+    el("div", { class: "panel-head" },
+      el("div", {},
+        el("h2", {}, "Disputes"),
+        el("p", { class: "muted" }, "Payments customers reported. The bank pays refunds; nothing is taken back from whoever received the money.")),
+      el("button", { type: "button", onclick: closeDisputeBoard }, "Close")),
+    el("label", { class: "help-filter" }, "Show", select),
+    items.length ? el("ul", { class: "flag-list" }, ...items)
+      : el("p", { class: "empty" }, filter === "OPEN" ? "Nothing waiting for a decision." : "No disputes here."),
+    pager(disputes.page, (next) => openDisputeBoard(filter, next)));
+}
+
+let decidingDispute = null;
+
+function openDisputeDecision(dispute, outcome) {
+  decidingDispute = { dispute, outcome };
+  const refund = outcome === "REFUNDED";
+  const form = $("dispute-decision-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  const who = dispute.customerName ?? `customer ${dispute.customerId}`;
+  $("dispute-decision-title").textContent = refund ? "Refund this payment" : "Don't refund this payment";
+  $("dispute-decision-message").textContent = refund
+    ? `${moneyFormat.format(dispute.amount)} goes back to ${who} now${dispute.kind === "CARD" ? ", off what is owed on the card first" : ""}. This can't be undone.`
+    : `${who} will be told that the ${moneyFormat.format(dispute.amount)} is not refunded, with your answer. This can't be undone.`;
+  $("dispute-answer-label").textContent = refund ? "Message to the customer (optional)" : "Why not? The customer will read this";
+  const submit = form.querySelector('[type="submit"]');
+  submit.textContent = refund ? "Refund" : "Don't refund";
+  submit.classList.toggle("danger", !refund);
+  $("dispute-decision-dialog").showModal();
 }
 
 /* ---------- Credit cards ---------- */
@@ -3809,14 +3992,16 @@ function cardStatementTable(card, statements) {
 
 function cardTransactionTable(transactions) {
   const rows = transactions.content.map((entry) => {
-    const isPayment = entry.type === "PAYMENT";
-    const what = isPayment ? `Payment from ${entry.accountNumber ?? "an account"}`
-      : entry.type === "INTEREST" ? "Interest" : entry.merchant;
+    const isPayment = entry.type === "PAYMENT" || entry.type === "REFUND";
+    const what = entry.type === "PAYMENT" ? `Payment from ${entry.accountNumber ?? "an account"}`
+      : entry.type === "REFUND" ? "Refund of a disputed purchase"
+        : entry.type === "INTEREST" ? "Interest" : entry.merchant;
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
         el("span", { class: `txn-icon ${isPayment ? "txn-in" : "txn-out"}`, "aria-hidden": "true" }, isPayment ? "↓" : "↑"),
-        what)),
+        what),
+        entry.type === "PURCHASE" ? reportButton("CARD", entry, entry.merchant) : null),
       el("td", { class: `right number${isPayment ? " credit" : ""}` },
         `${isPayment ? "−" : "+"}${moneyFormat.format(entry.amount)}`),
       el("td", { class: "right number" }, moneyFormat.format(entry.owedAfter)));
@@ -4230,6 +4415,7 @@ $("home").onclick = async (event) => {
     state.dashboard = null;
     state.report = null;
     state.flagBoard = null;
+    state.disputeBoard = null;
     state.dashboard = null;
     state.report = null;
     closeCustomer();
@@ -4683,6 +4869,43 @@ $("budget-form").onsubmit = (event) => {
     });
     toast("Budget saved.");
     await selectAccount(account.id);
+  });
+};
+
+$("dispute-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { kind, entry } = reportingPayment;
+  submitDialog($("dispute-dialog"), form, async () => {
+    if (!form.elements.reason.value) {
+      throw new ApiError("Pick what went wrong.", 400, { reason: "Pick what went wrong." });
+    }
+    await api("/api/disputes", {
+      method: "POST",
+      body: {
+        kind,
+        transactionId: entry.id,
+        reason: form.elements.reason.value || null,
+        details: form.elements.details.value.trim() || null,
+      },
+    });
+    toast("Thank you. We'll look into it and tell you what we decide.");
+    state.disputes = await fetchDisputes(state.customer.id);
+    renderDetail();
+  });
+};
+
+$("dispute-decision-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { dispute, outcome } = decidingDispute;
+  submitDialog($("dispute-decision-dialog"), form, async () => {
+    await api(`/api/disputes/${dispute.id}/resolve`, {
+      method: "POST",
+      body: { outcome, answer: form.elements.answer.value.trim() || null },
+    });
+    toast(outcome === "REFUNDED" ? "Refunded. The customer has been told." : "Not refunded. The customer has been told.");
+    await openDisputeBoard();
   });
 };
 

@@ -25,7 +25,9 @@ public enum TransactionType {
     /** Money locked away in a fixed deposit. */
     FIXED_DEPOSIT_OUT,
     /** A fixed deposit's money coming back. Its interest is an INTEREST entry of its own. */
-    FIXED_DEPOSIT_IN;
+    FIXED_DEPOSIT_IN,
+    /** A disputed payment the bank refunded. */
+    REFUND;
 
     /** What statements and the money in and out chart count as money out. */
     public static final Set<TransactionType> MONEY_OUT = Collections.unmodifiableSet(

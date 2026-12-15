@@ -348,6 +348,50 @@
     </form>
   </dialog>
 
+  <dialog id="dispute-dialog">
+    <form id="dispute-form" method="dialog" novalidate>
+      <h2>Report a problem with a payment</h2>
+      <p id="dispute-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>What went wrong
+        <select name="reason">
+          <option value="">Pick one…</option>
+          <option value="NOT_ME">It wasn't me</option>
+          <option value="WRONG_AMOUNT">The amount is wrong</option>
+          <option value="NOT_RECEIVED">What I paid for never arrived</option>
+          <option value="PAID_TWICE">I was charged twice</option>
+          <option value="OTHER">Something else</option>
+        </select>
+        <span class="field-error" data-error-for="reason"></span>
+      </label>
+      <label>Tell us more <small class="muted">(optional)</small>
+        <textarea name="details" maxlength="500" rows="3"></textarea>
+        <span class="field-error" data-error-for="details"></span>
+      </label>
+      <p class="muted">Bank staff will look into it and tell you what they decide. If it wasn't you, freeze your cards and change your password too.</p>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Send report</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dispute-decision-dialog">
+    <form id="dispute-decision-form" method="dialog" novalidate>
+      <h2 id="dispute-decision-title">Decide on a dispute</h2>
+      <p class="muted" id="dispute-decision-message"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label><span id="dispute-answer-label">Message to the customer</span>
+        <textarea name="answer" maxlength="500" rows="3"></textarea>
+        <span class="field-error" data-error-for="answer"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="goal-dialog">
     <form id="goal-form" method="dialog" novalidate>
       <h2 data-goal-title>Set a savings goal</h2>

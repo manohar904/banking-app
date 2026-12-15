@@ -581,6 +581,30 @@ cards and changing the password are done as usual.
 API (staff only): `GET /api/payment-flags?status=OPEN|LOOKS_FINE|FRAUD&customerId=`, and
 `POST /api/payment-flags/{id}/review` with `{"outcome": "LOOKS_FINE" | "FRAUD", "note"}`.
 
+### Disputes
+
+A customer can **Report a problem** beside a card purchase or a transfer they sent to someone else, up to 120 days
+after it: it wasn't them, the amount is wrong, nothing arrived, they were charged twice, or something else, with
+optional details. It then shows under **Reported payments** on their page. Each payment can be reported once.
+
+Staff open **Disputes** on the welcome screen (the dashboard counts the ones waiting) and either **Refund** the whole
+payment or choose **Don't refund**, which needs an answer the customer can read. Either way it is decided once.
+
+- The bank pays the refund. Whoever received the money keeps it.
+- A transfer's refund goes back to the account it left, as a `REFUND` entry.
+- A purchase's refund first lowers what is owed on the card (a `REFUND` entry in its activity, which counts towards
+  paying a statement). If less is owed than the refund, the rest goes into the account the card's cashback goes to.
+  With no account to pay into, the refund is refused until one is opened, and nothing changes.
+- A refunded purchase loses its cashback, unless that was already paid.
+
+The customer is emailed and notified when a report is received (`DISPUTE_OPENED`) and decided (`DISPUTE_RESOLVED`),
+even with transaction emails off. What they wrote and the bank's answer stay out of events and emails. A flagged
+payment (above) is not a dispute: marking one as fraud refunds nothing. Table `disputes` (migration V34).
+
+API: `GET /api/disputes` (a customer's own; staff can add `status=OPEN|REFUNDED|REJECTED` and `customerId=`),
+`POST /api/disputes` (customers: `{"kind": "CARD"|"TRANSFER", "transactionId", "reason", "details"}`), and
+`POST /api/disputes/{id}/resolve` (staff: `{"outcome": "REFUNDED"|"REJECTED", "answer"}`).
+
 ### Savings goals
 
 A savings account can have one goal: what it is for ("Holiday", up to 40 characters), an amount and,

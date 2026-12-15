@@ -107,6 +107,16 @@ public class Card {
         owed = owed.subtract(amount);
     }
 
+    /**
+     * Takes a refund off what is owed, whatever the card's status, and returns how much of it that was: what is
+     * owed never goes below zero.
+     */
+    BigDecimal refund(BigDecimal amount) {
+        BigDecimal used = amount.min(owed);
+        owed = owed.subtract(used);
+        return used;
+    }
+
     /** Interest can take what is owed over the limit; it is still owed, and purchases stop until it is paid down. */
     void addInterest(BigDecimal interest) {
         owed = owed.add(interest);

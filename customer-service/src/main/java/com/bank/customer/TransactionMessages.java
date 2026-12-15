@@ -28,6 +28,12 @@ final class TransactionMessages {
     /** Published by account-service when a transfer the customer sent looks unusual. May not be them, so always sent. */
     static final String PAYMENT_FLAGGED = "PAYMENT_FLAGGED";
 
+    /**
+     * Published by account-service when a customer reports a payment, and when staff decide on it. Always sent: the
+     * customer is waiting for the answer, and a report they did not make means someone else is in the account.
+     */
+    static final Set<String> DISPUTE = Set.of("DISPUTE_OPENED", "DISPUTE_RESOLVED");
+
     /** Published by account-service on the first of each month: last month in short, for each customer. */
     static final String MONTHLY_SUMMARY = "MONTHLY_SUMMARY";
 
@@ -79,6 +85,9 @@ final class TransactionMessages {
         }
         if (BUDGET.contains(type)) {
             return budget(event, type, data);
+        }
+        if (DISPUTE.contains(type)) {
+            return dispute(event, type, data);
         }
         if (type.equals(MONTHLY_SUMMARY)) {
             return monthlySummary(event, data);
@@ -243,6 +252,29 @@ final class TransactionMessages {
                 .append("Your statements for the month are on each account's page in the app.\n");
         return new Message(event.path("eventId").asString(), MONTHLY_SUMMARY, data.path("customerId").asLong(),
                 "Your summary for " + month, detail.toString());
+    }
+
+    /** A payment the customer reported, or what the bank decided. The bank's answer stays out of events. */
+    private static Message dispute(JsonNode event, String type, JsonNode data) {
+        if (!data.has("customerId") || !data.path("amount").isNumber()) {
+            return null;
+        }
+        String amount = money(data.path("amount"));
+        String title;
+        String detail;
+        if (type.equals("DISPUTE_OPENED")) {
+            title = "We are looking into the payment of " + amount + " you reported";
+            detail = "We will tell you here and by email when we have decided. You can follow it in the app.\n"
+                    + ("NOT_ME".equals(data.path("reason").asString(""))
+                            ? "If someone else made this payment, freeze your cards and change your password now.\n" : "");
+        } else if ("REFUNDED".equals(data.path("outcome").asString(""))) {
+            title = "The payment of " + amount + " you reported was refunded";
+            detail = "The money is back on your card or in your account. The details are in the app.\n";
+        } else {
+            title = "The payment of " + amount + " you reported was not refunded";
+            detail = "Open the app to read why. If you disagree, contact us through Help.\n";
+        }
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(), title, detail);
     }
 
     /** Staff gave a checking account an overdraft, changed it or took it away. */

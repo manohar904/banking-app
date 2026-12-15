@@ -78,6 +78,11 @@ class SecurityConfig {
                 .requestMatchers("/api/dashboard", "/api/reports/**").hasRole("STAFF")
                 // Flagged payments are for staff to review.
                 .requestMatchers("/api/payment-flags", "/api/payment-flags/**").hasRole("STAFF")
+                // Disputes: customers report payments, staff decide, both read. Disputes keeps customers
+                // to their own payments.
+                .requestMatchers(HttpMethod.GET, "/api/disputes").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.POST, "/api/disputes").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.POST, "/api/disputes/*/resolve").hasRole("STAFF")
                 // Payees: customers and staff both save, list and remove them. PayeeService checks
                 // that a customer only touches their own.
                 .requestMatchers(HttpMethod.GET, "/api/payees").hasAnyRole(ServiceSecurity.PEOPLE)

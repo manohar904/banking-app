@@ -15,7 +15,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.Immutable;
 
-/** One purchase, payment or interest charge. Never changed once written. */
+/** One purchase, payment, interest charge or refund. Never changed once written. */
 @Entity
 @Table(name = "card_transactions")
 @Immutable
@@ -27,7 +27,9 @@ public class CardTransaction {
         PURCHASE,
         PAYMENT,
         /** Added at a statement when the one before wasn't paid in full. */
-        INTEREST
+        INTEREST,
+        /** A disputed purchase the bank refunded: the part that lowered what is owed. */
+        REFUND
     }
 
     @Id
@@ -70,6 +72,10 @@ public class CardTransaction {
 
     static CardTransaction interest(Card card, BigDecimal amount, Instant now) {
         return new CardTransaction(card, Type.INTEREST, amount, now);
+    }
+
+    static CardTransaction refund(Card card, BigDecimal amount, Instant now) {
+        return new CardTransaction(card, Type.REFUND, amount, now);
     }
 
     /** Call after the card has changed, so that owedAfter captures the new amount owed. */

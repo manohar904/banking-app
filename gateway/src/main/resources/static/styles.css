@@ -496,6 +496,9 @@ td.wrap { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .txn { display: inline-flex; align-items: center; gap: 10px; }
 /* Something to do with one entry, such as saving its receipt. */
 .entry-action { margin-left: 10px; font-size: 0.85rem; }
+/* Under an entry's label: in line with its text, past the icon. */
+.entry-actions { margin-left: 26px; }
+.entry-actions:empty { display: none; }
 
 .txn-icon {
   display: grid;
@@ -784,6 +787,8 @@ button.tile-flags:hover:not(:disabled) { background: var(--danger-soft); }
 .link-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; cursor: pointer; }
 
 /* The staff dashboard: tiles of figures. Text stays in text colours; a figure needing action also says so in words. */
+.tile-disputes { background: var(--amber-soft); color: var(--amber); }
+button.tile-disputes:hover:not(:disabled) { background: var(--amber-soft); }
 .tile-dashboard { background: var(--sky-soft); color: var(--sky); }
 button.tile-dashboard:hover:not(:disabled) { background: var(--sky-soft); }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 10px 0 0; }

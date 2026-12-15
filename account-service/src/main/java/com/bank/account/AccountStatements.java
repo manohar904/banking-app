@@ -333,6 +333,8 @@ public class AccountStatements {
             case ROUND_UP_IN -> "Round-up from " + entry.getCounterpartyAccountNumber();
             case OVERDRAFT_INTEREST -> "Overdraft interest";
             case CASHBACK -> "Card cashback";
+            case FIXED_DEPOSIT_OUT -> "Fixed deposit opened";
+            case FIXED_DEPOSIT_IN -> "Fixed deposit paid out";
         };
     }
 

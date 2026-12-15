@@ -920,6 +920,32 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void fixedDepositsAreExplainedWhenOpenedAndPaidOut() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"FIXED_DEPOSIT_OPENED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":1000.00,\"balanceAfter\":50.00,"
+                + "\"accountEnding\":\"2277\",\"maturesOn\":\"2027-06-16\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"FIXED_DEPOSIT_PAID_OUT\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":1002.00,\"principal\":1000.00,"
+                + "\"interest\":2.00,\"early\":true,\"balanceAfter\":1052.00,\"accountEnding\":\"2277\"}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).hasSize(2)
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject()).isEqualTo("Fixed deposit of 1,000.00 opened from your account ending 2277");
+                    assertThat(message.getText()).contains("paid back with its interest on 2027-06-16");
+                })
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject())
+                            .isEqualTo("Fixed deposit paid out: 1,002.00 into your account ending 2277");
+                    assertThat(message.getText()).contains("You put in 1,000.00 and earned 2.00 in interest, at the lower"
+                            + " rate for closing it early.").contains("New balance: 1,052.00");
+                });
+    }
+
+    @Test
     void cashbackPaidInIsEmailed() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

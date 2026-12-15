@@ -626,6 +626,29 @@ is `/api/accounts/{id}/pots` in `account-service`, for the account's owner and s
 makes one (`name`, `targetAmount`), `POST /{potId}/add` and `/{potId}/take` move an `amount`, `DELETE
 /{potId}` removes. Each answers with all the pots and the balance split. Migration V27.
 
+### Fixed deposits
+
+An account's page has **Fixed deposits**: lock money away for 3, 6 or 12 months at a fixed rate. It leaves the
+account at once (`FIXED_DEPOSIT_OUT`, category Savings, not spending for alerts) and comes back to the same account
+when it matures, as `FIXED_DEPOSIT_IN` for the money and an `INTEREST` entry for what it earned, so year-end
+statements and the interest report count it. Interest is the amount x rate / 365 for each day, dropping part-cents.
+The rates are set in `.env` and a deposit keeps the ones it was opened with:
+
+| Length | Setting | Default, a year |
+| --- | --- | --- |
+| 3 months | `FIXED_DEPOSIT_RATE_3_MONTHS` | 4.00% |
+| 6 months | `FIXED_DEPOSIT_RATE_6_MONTHS` | 4.50% |
+| 12 months | `FIXED_DEPOSIT_RATE_12_MONTHS` | 5.00% |
+| Closed early, for the days held | `FIXED_DEPOSIT_EARLY_RATE` | 1.00% |
+
+**Close early** shows what it would pay now against waiting. A deposit is between 100.00 and 100,000.00 from the
+account's own free money, never its overdraft or pots, and an account can have 10 at once. A job checks every hour,
+at 35 past, for ones that have matured; each is paid once. Opening and paying out send a transaction email. The
+staff dashboard shows the total locked away. Table `fixed_deposits` (migration V33).
+
+API, for whoever may use the account and for staff: `GET` and `POST /api/accounts/{id}/fixed-deposits`
+(`{"amount", "months"}`), and `POST /api/accounts/{id}/fixed-deposits/{depositId}/close`.
+
 ### Spending alerts
 
 Any account can have one spending alert: an amount of money out per calendar month (in

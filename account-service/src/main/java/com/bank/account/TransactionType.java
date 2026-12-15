@@ -21,13 +21,18 @@ public enum TransactionType {
     /** Interest charged on an overdrawn checking account, monthly. */
     OVERDRAFT_INTEREST,
     /** Cashback on card purchases, paid monthly. */
-    CASHBACK;
+    CASHBACK,
+    /** Money locked away in a fixed deposit. */
+    FIXED_DEPOSIT_OUT,
+    /** A fixed deposit's money coming back. Its interest is an INTEREST entry of its own. */
+    FIXED_DEPOSIT_IN;
 
     /** What statements and the money in and out chart count as money out. */
     public static final Set<TransactionType> MONEY_OUT = Collections.unmodifiableSet(
-            EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT, ROUND_UP_OUT, OVERDRAFT_INTEREST));
+            EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT, ROUND_UP_OUT, OVERDRAFT_INTEREST,
+                    FIXED_DEPOSIT_OUT));
 
-    /** Money out that is spending, for spending alerts: not round-ups, which are saved, nor bank charges. */
+    /** Money out that is spending, for spending alerts: not round-ups or fixed deposits, which are saved, nor bank charges. */
     public static final Set<TransactionType> SPENDING = Collections.unmodifiableSet(
             EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT));
 }

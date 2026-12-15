@@ -120,6 +120,19 @@ bank:
     # Checked every hour, at 50 minutes past.
     enabled: true
     cron: "0 50 * * * *"
+  fixed-deposits:
+    rates:
+      # Percent a year for each length. A deposit keeps the rates it was opened with.
+      months-3: ${FIXED_DEPOSIT_RATE_3_MONTHS:4.00}
+      months-6: ${FIXED_DEPOSIT_RATE_6_MONTHS:4.50}
+      months-12: ${FIXED_DEPOSIT_RATE_12_MONTHS:5.00}
+      # For the days held when one is closed early. Never more than the deposit's own rate.
+      early: ${FIXED_DEPOSIT_EARLY_RATE:1.00}
+    min-amount: 100.00
+    max-amount: 100000.00
+    # Pays out the ones that have matured. Checked every hour, at 35 minutes past.
+    enabled: true
+    cron: "0 35 * * * *"
   monthly-summary:
     # On the first of each month every customer is sent a summary of the month before (by email if they
     # have transaction emails on, and in the app). Checked every hour, at 55 minutes past.

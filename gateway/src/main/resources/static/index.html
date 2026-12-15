@@ -482,6 +482,28 @@
     </form>
   </dialog>
 
+  <dialog id="deposit-dialog">
+    <form id="deposit-form" method="dialog" novalidate>
+      <h2>New fixed deposit</h2>
+      <p class="muted">The money leaves this account now and comes back with its interest at the end. The rate doesn't change in between.</p>
+      <p id="deposit-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Amount
+        <input name="amount" inputmode="decimal" autocomplete="off" placeholder="1000.00" required>
+        <span class="field-error" data-error-for="amount"></span>
+      </label>
+      <label>For how long
+        <select name="months"></select>
+        <span class="field-error" data-error-for="months"></span>
+      </label>
+      <p id="deposit-preview" role="status"></p>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Lock it away</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="spending-alert-dialog">
     <form id="spending-alert-form" method="dialog" novalidate>
       <h2 data-spending-alert-title>Set a spending alert</h2>

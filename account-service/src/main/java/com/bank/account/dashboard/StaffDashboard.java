@@ -33,7 +33,8 @@ public class StaffDashboard {
     public record Figures(long accounts, long customersWithAccounts, long jointAccounts, BigDecimal heldInChecking,
             BigDecimal heldInSavings, BigDecimal setAsideInPots, long overdrawnAccounts, BigDecimal overdrawnBy,
             long activeLoans, BigDecimal loansOutstanding, long loanRequestsWaiting, long activeCards,
-            BigDecimal owedOnCards, long openFlags, long newAccountsThisMonth, List<Day> lastDays) {
+            BigDecimal owedOnCards, long openFlags, long newAccountsThisMonth, BigDecimal heldInFixedDeposits,
+            List<Day> lastDays) {
     }
 
     private final JdbcTemplate jdbc;
@@ -66,13 +67,16 @@ public class StaffDashboard {
         LocalDate today = LocalDate.now(clock);
         Long joint = jdbc.queryForObject("select count(distinct account_id) from account_holders", Long.class);
         Long openFlags = jdbc.queryForObject("select count(*) from payment_flags where status = 'OPEN'", Long.class);
+        BigDecimal fixedDeposits = jdbc.queryForObject(
+                "select coalesce(sum(principal), 0) from fixed_deposits where status = 'ACTIVE'", BigDecimal.class);
         Long newAccounts = jdbc.queryForObject("select count(*) from accounts where created_at >= ?", Long.class,
                 start(today.withDayOfMonth(1)));
         return new Figures(number(accounts, "accounts"), number(accounts, "customers"), joint,
                 (BigDecimal) accounts.get("checking"), (BigDecimal) accounts.get("savings"),
                 (BigDecimal) accounts.get("pots"), number(accounts, "overdrawn"), (BigDecimal) accounts.get("overdrawn_by"),
                 number(loans, "active"), (BigDecimal) loans.get("outstanding"), number(loans, "waiting"),
-                number(cards, "active"), (BigDecimal) cards.get("owed"), openFlags, newAccounts, lastDays(today));
+                number(cards, "active"), (BigDecimal) cards.get("owed"), openFlags, newAccounts, fixedDeposits,
+                lastDays(today));
     }
 
     /** Oldest first, ending today. Money moved between two of the bank's accounts counts on both sides. */

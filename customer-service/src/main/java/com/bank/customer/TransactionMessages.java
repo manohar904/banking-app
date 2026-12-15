@@ -283,6 +283,8 @@ final class TransactionMessages {
             case "INTEREST_PAID" -> "Interest of %s paid into your account ending %s";
             case "OVERDRAFT_INTEREST_CHARGED" -> "Overdraft interest of %s taken from your account ending %s";
             case "CASHBACK_PAID" -> "Card cashback of %s paid into your account ending %s";
+            case "FIXED_DEPOSIT_OPENED" -> "Fixed deposit of %s opened from your account ending %s";
+            case "FIXED_DEPOSIT_PAID_OUT" -> "Fixed deposit paid out: %s into your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";
@@ -319,7 +321,15 @@ final class TransactionMessages {
                     + ". Purchases that would go over it are refused.\n";
         }
         if (data.path("balanceAfter").isNumber()) {
-            return "New balance: " + money(data.path("balanceAfter")) + "\n";
+            String fixedDeposit = "";
+            if (data.has("maturesOn")) {
+                fixedDeposit = "It is paid back with its interest on " + data.path("maturesOn").asString() + ".\n";
+            } else if (data.path("principal").isNumber() && data.path("interest").isNumber()) {
+                fixedDeposit = "You put in " + money(data.path("principal")) + " and earned "
+                        + money(data.path("interest")) + " in interest"
+                        + (data.path("early").asBoolean(false) ? ", at the lower rate for closing it early" : "") + ".\n";
+            }
+            return fixedDeposit + "New balance: " + money(data.path("balanceAfter")) + "\n";
         }
         if (data.path("owedAfter").isNumber()) {
             return "Now owed on the card: " + money(data.path("owedAfter")) + "\n";

@@ -66,7 +66,8 @@ const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit",
   "principal", "monthlyPayment", "remainingPrincipal", "nextPaymentAmount", "totalRepayable", "totalInterest",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
   "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside", "overdraftLimit",
-  "savingsInterestPaid", "overdraftInterest", "loanInterest", "cardInterest", "earned", "net", "waiting", "paidTotal"]);
+  "savingsInterestPaid", "overdraftInterest", "loanInterest", "cardInterest", "earned", "net", "waiting", "paidTotal",
+  "interestIfClosedNow"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -342,7 +343,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -356,6 +357,7 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/recurring`).catch(() => undefined),
       state.accounts.find((known) => known.id === id)?.type === "SAVINGS"
         ? api(`/api/accounts/${id}/pots`).catch(() => undefined) : undefined,
+      api(`/api/accounts/${id}/fixed-deposits`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -367,6 +369,7 @@ async function selectAccount(id, transactionPage = 0) {
     state.budgets = budgets; // undefined: could not be loaded
     state.recurring = recurring; // the same
     state.pots = pots; // the same, and for accounts other than savings
+    state.fixedDeposits = fixedDeposits; // undefined: could not be loaded
     state.holderNames = isStaff() ? await holderNames(account) : {};
     if (version !== selectionVersion) return;
     state.loan = null;
@@ -794,6 +797,8 @@ function entryLabel(entry) {
   if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
   if (entry.type === "OVERDRAFT_INTEREST") return "Overdraft interest";
   if (entry.type === "CASHBACK") return "Card cashback";
+  if (entry.type === "FIXED_DEPOSIT_OUT") return "Fixed deposit opened";
+  if (entry.type === "FIXED_DEPOSIT_IN") return "Fixed deposit paid out";
   return titleCase(entry.type);
 }
 
@@ -1184,6 +1189,71 @@ function confirmRemovePot(account, pot) {
     }, "Remove");
 }
 
+/* ---------- Fixed deposits ---------- */
+
+/** Money locked away from this account, and a button to lock away more. */
+function fixedDepositsSection(account, data) {
+  if (data === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const items = data.deposits.map((deposit) => {
+    const active = deposit.status === "ACTIVE";
+    const rate = `${Number(deposit.annualRate).toFixed(2)}% a year for ${deposit.months} months`;
+    return el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", { class: "money" }, moneyFormat.format(deposit.principal)),
+        active
+          ? el("button", { type: "button", onclick: () => confirmCloseDeposit(account, deposit) }, "Close early")
+          : el("span", { class: "badge badge-off" }, deposit.status === "MATURED" ? "Paid out" : "Closed early")),
+      el("p", { class: "muted" }, active
+        ? `${rate}. Pays ${moneyFormat.format(deposit.interest)} in interest on ${formatDay(deposit.maturesOn)}.`
+        : `${rate}. Paid out on ${formatDay(deposit.closedOn)} with ${moneyFormat.format(deposit.interest)} in interest.`));
+  });
+  const best = Math.max(...data.terms.map((term) => Number(term.annualRate)));
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Fixed deposits"),
+      el("button", { type: "button", onclick: () => openDepositDialog(account, data) }, "New fixed deposit")),
+    items.length
+      ? el("ul", { class: "pot-list" }, ...items)
+      : el("p", { class: "muted" }, `Lock money away for 3, 6 or 12 months and earn up to ${best.toFixed(2)}% a year. It comes back to this account with its interest.`));
+}
+
+let depositAccount = null;
+
+function openDepositDialog(account, data) {
+  depositAccount = account;
+  const form = $("deposit-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.months.replaceChildren(...data.terms.map((term) =>
+    el("option", { value: term.months }, `${term.months} months at ${Number(term.annualRate).toFixed(2)}% a year`)));
+  $("deposit-message").textContent = `Between ${moneyFormat.format(data.minAmount)} and ${moneyFormat.format(data.maxAmount)}. `
+    + `You can close it early, but then it earns ${Number(data.earlyAnnualRate).toFixed(2)}% a year for the days it was held.`;
+  updateDepositPreview();
+  $("deposit-dialog").showModal();
+}
+
+/** Roughly what it will earn; the exact interest depends on the days in the months. */
+function updateDepositPreview() {
+  const form = $("deposit-form");
+  const amount = form.elements.amount.value.trim().replace(/,/g, "");
+  const term = state.fixedDeposits?.terms.find((one) => String(one.months) === form.elements.months.value);
+  $("deposit-preview").textContent = term && AMOUNT_PATTERN.test(amount) && Number(amount) > 0
+    ? `Earns about ${moneyFormat.format((Number(amount) * Number(term.annualRate) * term.months) / 1200)} in interest.`
+    : "";
+}
+
+function confirmCloseDeposit(account, deposit) {
+  openConfirm("Close this fixed deposit early?",
+    `${moneyFormat.format(deposit.principal)} comes back to the account now with ${moneyFormat.format(deposit.interestIfClosedNow)} in interest. `
+      + `If you wait until ${formatDay(deposit.maturesOn)} it earns ${moneyFormat.format(deposit.interest)}.`,
+    async () => {
+      await api(`/api/accounts/${account.id}/fixed-deposits/${deposit.id}/close`, { method: "POST" });
+      toast("Fixed deposit closed. The money is back in the account.");
+      await selectAccount(account.id);
+    }, "Close early");
+}
+
 let nicknameAccount = null;
 
 function openNicknameDialog(account) {
@@ -1444,7 +1514,7 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
@@ -1484,6 +1554,7 @@ function accountPanel() {
     jointSection(account),
     account.type === "SAVINGS" ? savingsGoalSection(account, state.goal) : null,
     account.type === "SAVINGS" ? potsSection(account, state.pots) : null,
+    fixedDepositsSection(account, state.fixedDeposits),
     isStaff()
       ? el("form", {
           class: "money-form",
@@ -1536,6 +1607,7 @@ const SEARCH_KINDS = [
   ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
   ["CASHBACK", "Card cashback", [["type", "CASHBACK"]]],
+  ["FIXED_DEPOSIT", "Fixed deposits", [["type", "FIXED_DEPOSIT_OUT"], ["type", "FIXED_DEPOSIT_IN"]]],
   ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
 ];
 
@@ -2760,6 +2832,7 @@ function dashboardPanel() {
     statTile("Accounts", count(figures.accounts), `${count(figures.newAccountsThisMonth)} opened this month · ${count(figures.jointAccounts)} joint`),
     statTile("In checking accounts", moneyFormat.format(figures.heldInChecking)),
     statTile("In savings accounts", moneyFormat.format(figures.heldInSavings), `${moneyFormat.format(figures.setAsideInPots)} of it in pots`),
+    statTile("Locked in fixed deposits", moneyFormat.format(figures.heldInFixedDeposits ?? 0), "not counted in the accounts"),
     statTile("Lent in loans", moneyFormat.format(figures.loansOutstanding), `${count(figures.activeLoans)} active loans still to repay`),
     statTile("Owed on cards", moneyFormat.format(figures.owedOnCards), `${count(figures.activeCards)} open cards`),
   ];
@@ -4527,6 +4600,23 @@ $("pot-form").onsubmit = (event) => {
       body: { name: form.elements.name.value.trim(), targetAmount: target || null },
     });
     toast("Pot made. Add money to it whenever you like.");
+    await selectAccount(account.id);
+  });
+};
+
+$("deposit-form").oninput = updateDepositPreview;
+
+$("deposit-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = depositAccount;
+  submitDialog($("deposit-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/fixed-deposits`, {
+      method: "POST",
+      // As a string, so no cents are lost on the way.
+      body: { amount: form.elements.amount.value.trim().replace(/,/g, ""), months: Number(form.elements.months.value) },
+    });
+    toast("Fixed deposit opened.");
     await selectAccount(account.id);
   });
 };

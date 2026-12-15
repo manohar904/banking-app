@@ -80,6 +80,11 @@ public class CardCashback {
                 """, purchase.getCardId(), purchase.getId(), earned, Timestamp.from(purchase.getCreatedAt()));
     }
 
+    /** A refunded purchase earns nothing, unless its cashback was already paid: that is kept. */
+    void refunded(Long purchaseId) {
+        jdbc.update("delete from card_cashback where card_transaction_id = ? and payout_id is null", purchaseId);
+    }
+
     static BigDecimal earnedOn(BigDecimal amount, BigDecimal percent) {
         return amount.multiply(percent).divide(HUNDRED, 2, RoundingMode.DOWN);
     }
@@ -166,7 +171,8 @@ public class CardCashback {
         return true;
     }
 
-    private Optional<Account> accountFor(Long cardId, Long customerId) {
+    /** Where money the bank owes the card's owner goes: the account they picked, or their oldest. */
+    public Optional<Account> accountFor(Long cardId, Long customerId) {
         Long chosen = chosenAccount(cardId);
         if (chosen != null) {
             return accounts.findById(chosen);

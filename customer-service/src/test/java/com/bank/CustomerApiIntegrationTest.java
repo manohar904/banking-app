@@ -946,6 +946,27 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aReportedPaymentIsConfirmedAndItsOutcomeTold() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        jdbc.update("update customers set transaction_emails_enabled = false where id = ?", customer); // still sent
+
+        for (String data : new String[] {"DISPUTE_OPENED\",\"data\":{\"reason\":\"NOT_ME\"",
+                "DISPUTE_RESOLVED\",\"data\":{\"outcome\":\"REFUNDED\"",
+                "DISPUTE_RESOLVED\",\"data\":{\"outcome\":\"REJECTED\""}) {
+            transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"" + data
+                    + ",\"customerId\":" + customer + ",\"amount\":120.00}}");
+        }
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "We are looking into the payment of 120.00 you reported",
+                "The payment of 120.00 you reported was refunded",
+                "The payment of 120.00 you reported was not refunded");
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText()).contains("freeze your cards"));
+    }
+
+    @Test
     void cashbackPaidInIsEmailed() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

@@ -18,10 +18,11 @@ interface CardTransactionRepository extends JpaRepository<CardTransaction, Long>
               and t.createdAt > :after and t.createdAt <= :until order by t.id""")
     List<CardTransaction> findBetween(Long cardId, Instant after, Instant until);
 
-    /** Payments made after one moment, up to and including another. */
+    /** Payments and refunds after one moment, up to and including another: both pay off a statement. */
     @Query("""
             select coalesce(sum(t.amount), 0) from CardTransaction t
-            where t.cardId = :cardId and t.type = com.bank.account.card.CardTransaction.Type.PAYMENT
+            where t.cardId = :cardId and t.type in (com.bank.account.card.CardTransaction.Type.PAYMENT,
+                  com.bank.account.card.CardTransaction.Type.REFUND)
               and t.createdAt > :after and t.createdAt <= :until""")
     BigDecimal paidBetween(Long cardId, Instant after, Instant until);
 }

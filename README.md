@@ -367,6 +367,14 @@ When a purchase takes what is owed to 80% of the limit (`CARD_LIMIT_WARNING_PERC
 gets an email warning them. They are warned once per crossing: only after paying back below 80% does
 another crossing warn again. A purchase that would go over the limit is refused, as before.
 
+Every purchase earns **cashback**: `CARD_CASHBACK_PERCENT` percent of it (1.00 by default, 0 turns it off),
+dropping part-cents. On the first of each month what was earned in the months before is paid into the
+customer's oldest checking account, or the one picked under **Cashback** on the card's page, as a `CASHBACK`
+entry with a transaction email. The page shows what is waiting and what has been paid. A job checks every
+hour, at 40 past; cashback is paid once, and a closed card still gets what it had earned. With no account to
+pay into, it waits. Purchases from before this was added earn nothing. Table `card_cashback` (migration V32).
+API: `GET` and `PUT /api/cards/{id}/cashback` (`{"accountId"}`), for the customer and staff.
+
 Purchases, payments and statements with something owed send a transaction email. The API is `/api/cards`
 in `account-service`: `POST` issues (staff); `GET` lists a customer's cards (`customerId=` for staff);
 `/{id}`, `/{id}/transactions`, `/{id}/statements` and `/{id}/replacements` read; `/{id}/purchases`, `/{id}/limit` and `/{id}/close` are for staff;

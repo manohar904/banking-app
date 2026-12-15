@@ -282,6 +282,7 @@ final class TransactionMessages {
             case "MONEY_WITHDRAWN" -> "Withdrawal of %s from your account ending %s";
             case "INTEREST_PAID" -> "Interest of %s paid into your account ending %s";
             case "OVERDRAFT_INTEREST_CHARGED" -> "Overdraft interest of %s taken from your account ending %s";
+            case "CASHBACK_PAID" -> "Card cashback of %s paid into your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";

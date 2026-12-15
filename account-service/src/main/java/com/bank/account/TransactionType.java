@@ -19,7 +19,9 @@ public enum TransactionType {
     /** The rounded-up change of a payment, arriving in savings. */
     ROUND_UP_IN,
     /** Interest charged on an overdrawn checking account, monthly. */
-    OVERDRAFT_INTEREST;
+    OVERDRAFT_INTEREST,
+    /** Cashback on card purchases, paid monthly. */
+    CASHBACK;
 
     /** What statements and the money in and out chart count as money out. */
     public static final Set<TransactionType> MONEY_OUT = Collections.unmodifiableSet(

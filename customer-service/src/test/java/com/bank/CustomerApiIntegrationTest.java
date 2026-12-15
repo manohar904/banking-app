@@ -920,6 +920,22 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void cashbackPaidInIsEmailed() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"CASHBACK_PAID\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":1.53,\"balanceAfter\":101.53,"
+                + "\"accountEnding\":\"2277\"}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Card cashback of 1.53 paid into your account ending 2277");
+            assertThat(message.getText()).contains("New balance: 101.53");
+        });
+    }
+
+    @Test
     void staffKeepNotesAboutACustomerThatTheCustomerNeverSees() throws Exception {
         long customer = createCustomer();
         String note = "{\"text\": \" Called about a lost card. \", \"pinned\": false}";

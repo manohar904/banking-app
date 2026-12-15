@@ -66,7 +66,7 @@ const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit",
   "principal", "monthlyPayment", "remainingPrincipal", "nextPaymentAmount", "totalRepayable", "totalInterest",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
   "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside", "overdraftLimit",
-  "savingsInterestPaid", "overdraftInterest", "loanInterest", "cardInterest", "earned", "net"]);
+  "savingsInterestPaid", "overdraftInterest", "loanInterest", "cardInterest", "earned", "net", "waiting", "paidTotal"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -793,6 +793,7 @@ function entryLabel(entry) {
   if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
   if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
   if (entry.type === "OVERDRAFT_INTEREST") return "Overdraft interest";
+  if (entry.type === "CASHBACK") return "Card cashback";
   return titleCase(entry.type);
 }
 
@@ -1443,7 +1444,7 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
@@ -1534,6 +1535,7 @@ const SEARCH_KINDS = [
   ["CARD_PAYMENT", "Credit card payments", [["type", "CARD_PAYMENT"]]],
   ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
+  ["CASHBACK", "Card cashback", [["type", "CASHBACK"]]],
   ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
 ];
 
@@ -2979,17 +2981,19 @@ async function fetchCards(customerId) {
 async function selectCard(id, page = 0) {
   const version = ++selectionVersion;
   try {
-    const [card, transactions, statements, replacements] = await Promise.all([
+    const [card, transactions, statements, replacements, cashback] = await Promise.all([
       api(`/api/cards/${id}`),
       api(`/api/cards/${id}/transactions?page=${page}&size=${CARD_PAGE_SIZE}`),
       api(`/api/cards/${id}/statements?size=12`).then((result) => result.content, () => []),
       api(`/api/cards/${id}/replacements`).catch(() => []),
+      api(`/api/cards/${id}/cashback`).catch(() => null),
     ]);
     if (version !== selectionVersion) return;
     state.card = card;
     state.cardTransactions = transactions;
     state.cardStatements = statements;
     state.cardReplacements = replacements;
+    state.cashback = cashback; // null: it could not be loaded
     state.account = null;
     state.loan = null;
     state.cards = state.cards.map((existing) => (existing.id === card.id ? card : existing));
@@ -3493,6 +3497,7 @@ function cardPanel() {
       loanFact("Spending limit", el("span", { class: "money" }, moneyFormat.format(card.creditLimit))),
       loanFact("Owed", el("span", { class: "money" }, moneyFormat.format(card.owed))),
       loanFact("Available", el("span", { class: "money" }, moneyFormat.format(card.available)))),
+    cashbackSection(card, state.cashback),
     open && owes ? cardPaymentForm(card) : null,
     isStaff() && card.status === "ACTIVE" ? cardPurchaseForm(card) : null,
     isStaff() && open ? cardLimitForm(card) : null,
@@ -3502,6 +3507,41 @@ function cardPanel() {
     el("h3", { class: "spaced-top" }, "Card activity"),
     cardTransactionTable(cardTransactions),
     pager(cardTransactions.page, (next) => selectCard(card.id, next)));
+}
+
+/** What the card has earned back, and the account it is paid into. */
+function cashbackSection(card, cashback) {
+  if (!cashback) return null; // Could not be loaded; the rest of the page still works.
+  const rate = Number(cashback.percent);
+  const waiting = Number(cashback.waiting) > 0;
+  if (rate <= 0 && !waiting && Number(cashback.paidTotal) <= 0) return null;
+  const own = state.accounts.filter((account) => account.customerId === card.customerId);
+  let picker = null;
+  if (card.status !== "CLOSED" && own.length) {
+    const select = el("select", { name: "cashbackAccount" },
+      ...own.map((account) => el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
+    select.value = String(cashback.accountId);
+    select.addEventListener("change", async () => {
+      select.disabled = true;
+      try {
+        state.cashback = await api(`/api/cards/${card.id}/cashback`, { method: "PUT", body: { accountId: Number(select.value) } });
+        toast("Cashback will be paid into that account.");
+      } catch (error) {
+        toast(error.message, "error");
+      }
+      if (state.card?.id === card.id) renderDetail();
+    });
+    picker = el("label", {}, "Pay it into", select);
+  }
+  return el("div", { class: "goal" },
+    el("h3", {}, "Cashback"),
+    el("p", { class: "goal-amounts" },
+      el("span", { class: "money" }, moneyFormat.format(cashback.waiting)), " earned, not paid yet"),
+    el("p", { class: "muted" },
+      `${rate > 0 ? `This card earns ${rate}% back on purchases. ` : ""}Each month's cashback is paid on the 1st of the next month`
+      + `${waiting && !cashback.accountNumber ? ", once there is an account to pay it into" : ""}. `
+      + `Paid so far: ${moneyFormat.format(cashback.paidTotal)}.`),
+    picker);
 }
 
 /** Runs one of the card's actions, showing a failure under its form. */

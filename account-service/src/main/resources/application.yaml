@@ -79,6 +79,13 @@ bank:
     minimum-payment: 25.00
     # Days after the statement that payment is due by.
     payment-days: 21
+    cashback:
+      # This percent of each purchase is paid back on the first of the next month. 0 turns it off; what was
+      # earned before is still paid.
+      percent: ${CARD_CASHBACK_PERCENT:1.00}
+      # Checked every hour, at 40 minutes past.
+      enabled: true
+      cron: "0 40 * * * *"
     statements:
       # A statement is made on the first of each month. Checked every hour, at a quarter past.
       enabled: true

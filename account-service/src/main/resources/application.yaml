@@ -48,6 +48,14 @@ bank:
     customer-daily-limit: ${CUSTOMER_DAILY_TRANSFER_LIMIT:1000.00}
     # The day starts at midnight here.
     time-zone: ${TRANSFER_LIMIT_TIMEZONE:UTC}
+    # A transfer a customer sends of this much or more, to an account that is not theirs, needs a code emailed
+    # to them. 0 turns this off. Staff transfers, scheduled payments and paying money requests never need one.
+    confirm-above: ${TRANSFER_CONFIRM_ABOVE:500.00}
+    new-payee:
+      # For this many hours after a customer first pays an account (or saves it as a payee), they can send it
+      # at most limit in total from the app. Their own accounts are never new. 0 hours turns this off.
+      hours: ${NEW_PAYEE_COOLING_OFF_HOURS:24}
+      limit: ${NEW_PAYEE_LIMIT:250.00}
   loans:
     # Percent a year, fixed for each loan when it is asked for. Changing it doesn't change existing loans.
     annual-interest-rate: ${LOAN_ANNUAL_INTEREST_RATE:9.50}
@@ -71,6 +79,13 @@ bank:
     minimum-payment: 25.00
     # Days after the statement that payment is due by.
     payment-days: 21
+    cashback:
+      # This percent of each purchase is paid back on the first of the next month. 0 turns it off; what was
+      # earned before is still paid.
+      percent: ${CARD_CASHBACK_PERCENT:1.00}
+      # Checked every hour, at 40 minutes past.
+      enabled: true
+      cron: "0 40 * * * *"
     statements:
       # A statement is made on the first of each month. Checked every hour, at a quarter past.
       enabled: true
@@ -96,6 +111,33 @@ bank:
     # A payment that cannot be sent (not enough money, over the daily limit) is tried every hour for
     # this many days after its day, then that month is skipped.
     give-up-after-days: 3
+  overdraft:
+    # Percent a year, charged on the first of each month on each day's overdrawn closing balance the month
+    # before. Changing it applies from the next charge.
+    annual-interest-rate: ${OVERDRAFT_ANNUAL_INTEREST_RATE:19.90}
+    # The highest overdraft limit staff can give a checking account.
+    max-limit: 5000.00
+    # Checked every hour, at 50 minutes past.
+    enabled: true
+    cron: "0 50 * * * *"
+  fixed-deposits:
+    rates:
+      # Percent a year for each length. A deposit keeps the rates it was opened with.
+      months-3: ${FIXED_DEPOSIT_RATE_3_MONTHS:4.00}
+      months-6: ${FIXED_DEPOSIT_RATE_6_MONTHS:4.50}
+      months-12: ${FIXED_DEPOSIT_RATE_12_MONTHS:5.00}
+      # For the days held when one is closed early. Never more than the deposit's own rate.
+      early: ${FIXED_DEPOSIT_EARLY_RATE:1.00}
+    min-amount: 100.00
+    max-amount: 100000.00
+    # Pays out the ones that have matured. Checked every hour, at 35 minutes past.
+    enabled: true
+    cron: "0 35 * * * *"
+  monthly-summary:
+    # On the first of each month every customer is sent a summary of the month before (by email if they
+    # have transaction emails on, and in the app). Checked every hour, at 55 minutes past.
+    enabled: true
+    cron: "0 55 * * * *"
   savings:
     # Percent a year on savings accounts, worked out on each day's closing balance and paid on the
     # first of each month for the month before. Changing it applies from the next payment.

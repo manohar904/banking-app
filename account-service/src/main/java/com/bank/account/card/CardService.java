@@ -75,6 +75,7 @@ public class CardService {
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
     private final CardReplacements replacements;
+    private final CardCashback cashback;
 
     /**
      * How statements are worked out. Interest is a yearly percentage, charged monthly; the minimum
@@ -87,7 +88,7 @@ public class CardService {
     CardService(CardRepository cards, CardTransactionRepository cardLedger, AccountRepository accounts,
             AccountTransactionRepository accountLedger, CustomerServiceClient customerService,
             RetiredCustomers retiredCustomers, DomainEvents events, CardStatementRepository statements,
-            SpendingAlerts spendingAlerts, RoundUps roundUps, CardReplacements replacements,
+            SpendingAlerts spendingAlerts, RoundUps roundUps, CardReplacements replacements, CardCashback cashback,
             @Value("${bank.cards.max-limit}") BigDecimal maxLimit,
             @Value("${bank.cards.annual-interest-rate}") BigDecimal annualInterestRate,
             @Value("${bank.cards.minimum-payment-percent}") BigDecimal minimumPaymentPercent,
@@ -96,6 +97,7 @@ public class CardService {
             @Value("${bank.cards.limit-warning-percent}") BigDecimal warningPercent,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.replacements = replacements;
+        this.cashback = cashback;
         this.warningPercent = warningPercent;
         this.statements = statements;
         this.terms = new StatementTerms(annualInterestRate, minimumPaymentPercent, minimumPayment, paymentDays);
@@ -167,7 +169,7 @@ public class CardService {
         boolean wasBelowWarning = !nearlyFull(card);
         card.purchase(amount, LocalDate.now(clock));
         Card saved = cards.saveAndFlush(card);
-        cardLedger.save(CardTransaction.purchase(saved, amount, merchant.strip(), clock.instant()));
+        cashback.purchased(cardLedger.save(CardTransaction.purchase(saved, amount, merchant.strip(), clock.instant())));
         // accountEnding is the card's last four digits, which the transaction email shows. The shop's
         // name stays out of events, like other free text.
         events.record("CARD_PURCHASE", auditId(saved), Map.of("customerId", saved.getCustomerId(),

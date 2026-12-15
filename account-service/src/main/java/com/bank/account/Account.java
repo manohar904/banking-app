@@ -64,24 +64,98 @@ public class Account {
     @Column(length = 30)
     private String nickname;
 
+    /** Savings only: the part of the balance put aside in pots. It stays in the balance but can't be taken out. */
+    @Column(nullable = false, precision = 19, scale = MONEY_SCALE)
+    private BigDecimal setAside;
+
+    /** Checking only: how far below zero the balance may go. Zero means no overdraft. */
+    @Column(nullable = false, precision = 19, scale = MONEY_SCALE)
+    private BigDecimal overdraftLimit;
+
     public Account(Long customerId, String accountNumber, AccountType type) {
         this.customerId = customerId;
         this.accountNumber = accountNumber;
         this.type = type;
         this.balance = BigDecimal.ZERO.setScale(MONEY_SCALE);
+        this.setAside = BigDecimal.ZERO.setScale(MONEY_SCALE);
+        this.overdraftLimit = BigDecimal.ZERO.setScale(MONEY_SCALE);
     }
 
     public void deposit(BigDecimal amount) {
         balance = balance.add(validated(amount));
     }
 
+    /** What can be taken out: the balance less what is set aside in pots, plus any overdraft. */
+    public BigDecimal available() {
+        return balance.subtract(setAside).add(overdraftLimit);
+    }
+
+    /** What can be taken out without going overdrawn. Zero or less when already overdrawn. */
+    public BigDecimal ownMoneyAvailable() {
+        return balance.subtract(setAside);
+    }
+
     public void withdraw(BigDecimal amount) {
         BigDecimal validAmount = validated(amount);
         // compareTo, not equals: BigDecimal.equals treats 1.0 and 1.00 as different values.
-        if (balance.compareTo(validAmount) < 0) {
-            throw new InsufficientFundsException("Insufficient funds in account " + accountNumber + ".");
+        if (available().compareTo(validAmount) < 0) {
+            String why = "Insufficient funds in account " + accountNumber + ".";
+            if (setAside.signum() > 0) {
+                why = "Insufficient funds in account " + accountNumber + ": " + setAside.toPlainString()
+                        + " of the balance is in pots. Take it out of a pot first.";
+            } else if (overdraftLimit.signum() > 0) {
+                why = "Insufficient funds in account " + accountNumber + ", even with its overdraft of "
+                        + overdraftLimit.toPlainString() + ".";
+            }
+            throw new InsufficientFundsException(why);
         }
         balance = balance.subtract(validAmount);
+    }
+
+    /**
+     * Takes a charge the bank is owed, such as overdraft interest. Unlike a withdrawal it may take the balance
+     * past the overdraft limit: the money is owed either way.
+     */
+    public void charge(BigDecimal amount) {
+        balance = balance.subtract(validated(amount));
+    }
+
+    /** Sets how far below zero a checking account may go; zero removes the overdraft. */
+    public void overdraftLimit(BigDecimal limit) {
+        if (limit == null || limit.signum() < 0) {
+            throw new IllegalArgumentException("An overdraft limit can't be below zero.");
+        }
+        BigDecimal valid = limit.setScale(MONEY_SCALE, RoundingMode.UNNECESSARY);
+        if (valid.signum() > 0 && type != AccountType.CHECKING) {
+            throw new IllegalStateException("Only checking accounts can have an overdraft.");
+        }
+        if (balance.add(valid).signum() < 0) {
+            throw new IllegalStateException("The account is overdrawn by " + balance.negate().toPlainString()
+                    + ", more than that limit. Pay it back first.");
+        }
+        overdraftLimit = valid;
+    }
+
+    /** Puts part of the available balance aside in a pot. */
+    public void putAside(BigDecimal amount) {
+        BigDecimal validAmount = validated(amount);
+        if (type != AccountType.SAVINGS) {
+            throw new IllegalStateException("Only savings accounts have pots.");
+        }
+        if (available().compareTo(validAmount) < 0) {
+            throw new InsufficientFundsException("Only " + available().toPlainString()
+                    + " of this account's balance is not in a pot already.");
+        }
+        setAside = setAside.add(validAmount);
+    }
+
+    /** Lets money in a pot be used again. The caller checks the pot holds it. */
+    public void release(BigDecimal amount) {
+        BigDecimal validAmount = validated(amount);
+        if (setAside.compareTo(validAmount) < 0) {
+            throw new IllegalStateException("Less than " + validAmount.toPlainString() + " is set aside.");
+        }
+        setAside = setAside.subtract(validAmount);
     }
 
     /** Sets when the next interest payment is due. Only savings accounts earn interest. */

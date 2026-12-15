@@ -34,6 +34,13 @@ class SecurityConfig {
                 .hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/transactions/*/category")
                 .hasAnyRole(ServiceSecurity.PEOPLE)
+                // A customer keeps pots on their own savings accounts; @PreAuthorize keeps them to their own.
+                .requestMatchers(HttpMethod.POST, "/api/accounts/*/pots", "/api/accounts/*/pots/*/add",
+                        "/api/accounts/*/pots/*/take").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/pots/*").hasAnyRole(ServiceSecurity.PEOPLE)
+                // A customer opens and closes fixed deposits from their own accounts; likewise.
+                .requestMatchers(HttpMethod.POST, "/api/accounts/*/fixed-deposits",
+                        "/api/accounts/*/fixed-deposits/*/close").hasAnyRole(ServiceSecurity.PEOPLE)
                 // A customer sets their own savings goals; @PreAuthorize keeps them to their own accounts.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)
@@ -54,6 +61,7 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/cards/*/payments", "/api/cards/*/freeze",
                         "/api/cards/*/unfreeze", "/api/cards/freeze-all", "/api/cards/*/replace")
                 .hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.PUT, "/api/cards/*/cashback").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/cards", "/api/cards/**").hasRole("STAFF")
                 // Scheduled payments: customers and staff both set up, list and cancel them.
                 // ScheduledPaymentService checks that a customer only touches their own.
@@ -66,6 +74,8 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/money-requests", "/api/money-requests/split",
                         "/api/money-requests/*/pay",
                         "/api/money-requests/*/decline", "/api/money-requests/*/cancel").hasRole("CUSTOMER")
+                // The dashboard and reports are for staff.
+                .requestMatchers("/api/dashboard", "/api/reports/**").hasRole("STAFF")
                 // Flagged payments are for staff to review.
                 .requestMatchers("/api/payment-flags", "/api/payment-flags/**").hasRole("STAFF")
                 // Payees: customers and staff both save, list and remove them. PayeeService checks

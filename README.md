@@ -153,6 +153,28 @@ much is left. Transfers staff make have no limit and do not count towards it.
 `GET /api/accounts/{id}/transfer-allowance` shows the limit, what the owner has sent today and what is left.
 Two transfers sent at the same moment are counted one after the other, so they can't together pass the limit.
 
+**Large transfers need a code.** A transfer a customer sends of 500.00 or more (`TRANSFER_CONFIRM_ABOVE`; 0 turns
+this off) to an account that isn't theirs needs a 6-digit code emailed to them, so someone who got hold of their
+password would also need their email. The first try sends nothing: it is answered `428` with `confirmationId`,
+`sentTo` (the address, partly hidden) and `minutes`, and the app asks for the code and sends the transfer again
+with `confirmationId` and `code`. The daily limit, the balance and the destination are checked before a code is
+sent. A code is for that one transfer (same account, amount and destination), works once, for 10 minutes and 5
+tries, and a customer can ask for 6 an hour. Only a hash is stored (`transfer_confirmations`, migration V31); the
+code never goes into events, logs or the audit log (which records `TRANSFER_CODE_SENT` without it).
+`customer-service` emails it straight away (`POST /internal/customers/{id}/transfer-codes`), so if mail is down
+the customer is told at once and nothing is sent. Transfers to their own accounts, transfers staff send,
+scheduled payments and paying money requests never need one.
+
+**New payees are held back at first.** For 24 hours (`NEW_PAYEE_COOLING_OFF_HOURS`; 0 turns it off) after a
+customer first pays an account, or saves it as a payee, they can send it at most 250.00 in total
+(`NEW_PAYEE_LIMIT`) from the app. A transfer over that gets a 422 saying how much is left and when they can send
+more. Someone who took over the sign-in, or talked the customer into paying a stranger, can't empty the account
+in one go, and the customer has time to notice the emails. Saving a payee starts the clock, so a payee saved a
+day ahead can be paid in full. The customer's own accounts and joint accounts they hold are never new; staff
+transfers, scheduled payments and paying money requests are not held back. It is worked out from the ledger and
+the payees, with no table of its own. (So a first payment of 300.00 or more to a new account, which flags it,
+now only happens through those other routes.)
+
 ### Audit log
 
 Every change that produces an event also gets an `audit_log` row saying who did it, in the same database
@@ -237,6 +259,32 @@ customer's page. Customers can see the setting but not change it. They use the s
 emails arrive late if Kafka is down. Failed sends are retried for about an hour, a repeated event doesn't
 send a second email, and turning this on doesn't email anyone about earlier transactions.
 
+### Monthly summary
+
+On the 1st of each month every customer gets **Your summary for** the month before: for each account they had
+by the end of that month, the money in, the money out and the balance at the end of the month, and the totals.
+It is an email to customers with transaction emails on, and always a notification in the app. Money out is
+what statements count as money out (round-ups to savings included).
+
+A job in `account-service` checks every hour, at 55 past (`bank.monthly-summary.cron`), works through up to
+200 customers a run, and records a `MONTHLY_SUMMARY` event per customer (named `customer-<id>` in the audit
+log); `monthly_summaries` (migration V28) remembers who has had which month, so a customer hears once even with
+two copies of the service or after a restart. A month missed while the service was down is sent when it is
+back, but only the latest month: there is no catching up on older ones. When this is first deployed, the
+month just gone is sent within the hour.
+
+### Customer notes
+
+Staff can keep **Notes** on a customer's page, such as "Called on 3 Dec about a lost card", so whoever helps them
+next knows what happened before. Each shows who wrote it and when; a note can be pinned to the top or removed.
+Customers never see them (the API refuses them). Up to 200 per customer, 1,000 characters each; they are removed
+with the customer.
+
+The API is `/api/customers/{id}/notes` in `customer-service`, staff only: `GET` lists (pinned first, then newest),
+`POST` adds (`text`, `pinned`), `PUT /{noteId}/pinned?pinned=true|false` and `DELETE /{noteId}`. The audit log
+records `CUSTOMER_NOTE_ADDED` and `CUSTOMER_NOTE_REMOVED` (named `note-<id>`) but never the text. Migration V9 in
+`customer-service`.
+
 ### Notifications
 
 Customers also see the same messages in the app: **Notifications** in the menu shows a count of new ones,
@@ -319,6 +367,14 @@ When a purchase takes what is owed to 80% of the limit (`CARD_LIMIT_WARNING_PERC
 gets an email warning them. They are warned once per crossing: only after paying back below 80% does
 another crossing warn again. A purchase that would go over the limit is refused, as before.
 
+Every purchase earns **cashback**: `CARD_CASHBACK_PERCENT` percent of it (1.00 by default, 0 turns it off),
+dropping part-cents. On the first of each month what was earned in the months before is paid into the
+customer's oldest checking account, or the one picked under **Cashback** on the card's page, as a `CASHBACK`
+entry with a transaction email. The page shows what is waiting and what has been paid. A job checks every
+hour, at 40 past; cashback is paid once, and a closed card still gets what it had earned. With no account to
+pay into, it waits. Purchases from before this was added earn nothing. Table `card_cashback` (migration V32).
+API: `GET` and `PUT /api/cards/{id}/cashback` (`{"accountId"}`), for the customer and staff.
+
 Purchases, payments and statements with something owed send a transaction email. The API is `/api/cards`
 in `account-service`: `POST` issues (staff); `GET` lists a customer's cards (`customerId=` for staff);
 `/{id}`, `/{id}/transactions`, `/{id}/statements` and `/{id}/replacements` read; `/{id}/purchases`, `/{id}/limit` and `/{id}/close` are for staff;
@@ -339,6 +395,15 @@ Customers (and staff) can download statements as PDF files from the app:
   money out, money in and balance. Amounts are plain numbers (`1234.50`) so they can be added up; the file
   is UTF-8 with a byte order mark and CRLF line ends, and text a spreadsheet would run as a formula is
   kept as text. API: `GET /api/accounts/{id}/statement.csv?month=YYYY-MM`.
+- **Accounts, for the year:** pick a year and press **Download year-end statement** for one PDF covering the
+  whole year (or the year so far): the balance at the start and end, money in, money out and interest earned,
+  then a line per month with the same figures and the balance at its end. Useful for tax returns. The last
+  seven years the account was open can be picked, last year first. API:
+  `GET /api/accounts/{id}/statement/year?year=YYYY`.
+- **One transfer:** **Receipt** beside a transfer in an account's list saves a one-page PDF to show someone:
+  a reference (the same on the sender's and the receiver's receipts), the date and time, the amount and both
+  account numbers. It names only the person on this side and never shows a balance. API:
+  `GET /api/accounts/{id}/transactions/{transactionId}/receipt`.
 - **Credit cards:** each statement in a card's list has a **PDF** button. The PDF lists every purchase,
   payment and interest charge since the statement before, adding up from what was owed then to what is
   owed now, with the minimum payment and due date. API: `GET /api/cards/{id}/statements/{statementId}/pdf`.
@@ -382,6 +447,28 @@ A job checks every hour (at 45 past). A new savings account gets its first payme
 job sees it; existing ones were given the first of next month when this was added. If the service was down
 over the first of a month, the missing months are paid one per run. Each payment sends a transaction
 email, and the account page shows the rate and the next payment day. Checking accounts earn nothing.
+
+### Overdrafts
+
+Staff can give a checking account an **Overdraft** on its page: a limit up to 5,000.00
+(`bank.overdraft.max-limit`); 0 removes it. The balance may then go down to minus the limit, and the balance
+card shows what is available counting it. A limit can't be cut below what is already owed, nor removed while
+the account is overdrawn. The customer is told when it is set, changed or removed, and sees the limit, the
+rate and an **Overdrawn** badge on the account's page. Only checking accounts can have one.
+
+Interest is charged on the 1st of each month for the month before, at `OVERDRAFT_ANNUAL_INTEREST_RATE` percent
+a year (19.90 by default) on each day's overdrawn closing balance, the way savings interest is paid: part-cents
+are dropped and under a cent is not charged. It is a ledger entry of its own, `OVERDRAFT_INTEREST`, which counts
+as money out in statements (category Loans and cards) but not as spending for alerts and budgets, and sends a
+transaction email. Interest may take the balance past the limit, as a bank charge would. A job checks every
+hour, at 50 past; `overdraft_interest_months` makes each month charged once. Round-ups never take an account
+into its overdraft.
+
+Balances may now be negative, but the database still refuses it on an account without an overdraft (migration V30);
+the application keeps withdrawals within the limit. Interest owed after an overdraft was removed is taken only
+as far as the balance goes. The API is `PUT /api/accounts/{id}/overdraft` (`{"limit": "500.00"}`),
+staff only; accounts carry `overdraftLimit`, and `annualInterestRate` on a checking account is the overdraft
+rate (only when it has an overdraft).
 
 ### Round-ups
 
@@ -448,6 +535,29 @@ is ever stopped. The account's owner and staff can set them.
 API: `GET /api/accounts/{id}/budgets`, `PUT /api/accounts/{id}/budgets/{category}` with `{"amount"}`, and
 `DELETE /api/accounts/{id}/budgets/{category}`.
 
+### Staff dashboard
+
+Staff have a **Dashboard** tile on the welcome screen: the bank at a glance. **Needs looking at** shows open
+flagged payments, loan requests and help requests waiting (each with a word, not only colour, when there are
+some) and overdrawn accounts; **Held, lent and owed** shows customers, accounts (opened this month, joint), money
+in checking and savings accounts (and how much is in pots), what is still owed on loans and on cards. **The last
+14 days** lists money in and out over all accounts each day and how many transfers customers sent. Figures are
+worked out when the page is opened; **Refresh** reloads them.
+
+`GET /api/dashboard` in `account-service` (staff only) gives the account, loan, card and flag figures; the page
+gets the number of customers and waiting help requests from `customer-service`'s own lists.
+
+### Interest and fee report
+
+Staff have an **Interest and fees** tile: for a year (this year so far, or one of the nine before), month by month,
+the interest the bank paid on savings and the interest it took on overdrafts, loans (the interest part of each
+repayment) and credit cards, what it took in, and the net (taken in less paid out), with a total row. **Download
+CSV** gives the same table for a spreadsheet. It is worked out from the ledgers when asked for, with months
+starting at midnight in `TRANSFER_LIMIT_TIMEZONE`.
+
+The API is `GET /api/reports/interest-and-fees?year=YYYY` and `/api/reports/interest-and-fees.csv?year=YYYY` in
+`account-service`, staff only.
+
 ### Suspicious activity flags
 
 Every transfer a customer sends (by hand, scheduled, or paying a money request) is checked against three
@@ -483,6 +593,61 @@ removing a goal moves no money. The account's owner and staff can set one; delet
 API: `GET /api/accounts/{id}/goal` (204 when there is none), `PUT /api/accounts/{id}/goal` with
 `{"name", "targetAmount", "targetDate"}` (the date is optional and cannot be in the past), and
 `DELETE /api/accounts/{id}/goal`. Only savings accounts can have one.
+
+### Joint accounts
+
+Staff can make an account joint: **Add joint holder** on the account's page, with the other customer's email
+(the customer list can now be searched by exact email, `GET /api/customers?email=`, staff only). Up to three
+holders besides the owner, who opened the account and stays its owner. Every holder sees the account in their
+list (marked **Joint**) and can use it as the owner can: read it, send transfers from it, download statements,
+use its pots and budgets, give it a name. Each person's daily transfer limit counts only what they sent
+themselves, from any account; the ledger records who sent each customer transfer (`sent_by_customer_id`).
+Staff see the holders by name and can take one off; the owner can't be taken off.
+
+Some things stay with the owner: loans, credit cards, round-ups, scheduled payments and money requests are set
+up only from the owner's own accounts, and transaction emails and alerts go to the owner. A customer who still
+holds a joint account can't be deleted until they are taken off it. The API is `POST
+/api/accounts/{id}/holders` (`{"customerId": ...}`) and `DELETE /api/accounts/{id}/holders/{customerId}`, staff
+only; accounts carry `jointHolderIds`. Events `JOINT_HOLDER_ADDED` and `JOINT_HOLDER_REMOVED`. Migration V29.
+
+### Savings pots
+
+A savings account can have up to 10 **Pots**: named parts of its balance put aside for something, such as
+"Holiday", each with an optional target and a bar towards it. Money in a pot never leaves the account, so it
+still earns interest, but it can't be withdrawn or sent (by the customer, staff, scheduled payments or
+anything else) until it is taken out of the pot again. The balance card shows what is available and what is
+in pots. Removing a pot frees what was in it. Names are unique per account, ignoring case.
+
+`accounts.set_aside` holds the total in an account's pots, next to its balance, so every withdrawal checks it
+under the account's own optimistic lock; a database check keeps it within the balance. Moving money in or out
+of a pot is not a ledger entry, as the balance does not change; the audit log has `POT_CREATED`,
+`POT_MONEY_ADDED`, `POT_MONEY_TAKEN` and `POT_REMOVED`, naming them `pot-<id>` and keeping names out. The API
+is `/api/accounts/{id}/pots` in `account-service`, for the account's owner and staff: `GET` lists, `POST`
+makes one (`name`, `targetAmount`), `POST /{potId}/add` and `/{potId}/take` move an `amount`, `DELETE
+/{potId}` removes. Each answers with all the pots and the balance split. Migration V27.
+
+### Fixed deposits
+
+An account's page has **Fixed deposits**: lock money away for 3, 6 or 12 months at a fixed rate. It leaves the
+account at once (`FIXED_DEPOSIT_OUT`, category Savings, not spending for alerts) and comes back to the same account
+when it matures, as `FIXED_DEPOSIT_IN` for the money and an `INTEREST` entry for what it earned, so year-end
+statements and the interest report count it. Interest is the amount x rate / 365 for each day, dropping part-cents.
+The rates are set in `.env` and a deposit keeps the ones it was opened with:
+
+| Length | Setting | Default, a year |
+| --- | --- | --- |
+| 3 months | `FIXED_DEPOSIT_RATE_3_MONTHS` | 4.00% |
+| 6 months | `FIXED_DEPOSIT_RATE_6_MONTHS` | 4.50% |
+| 12 months | `FIXED_DEPOSIT_RATE_12_MONTHS` | 5.00% |
+| Closed early, for the days held | `FIXED_DEPOSIT_EARLY_RATE` | 1.00% |
+
+**Close early** shows what it would pay now against waiting. A deposit is between 100.00 and 100,000.00 from the
+account's own free money, never its overdraft or pots, and an account can have 10 at once. A job checks every hour,
+at 35 past, for ones that have matured; each is paid once. Opening and paying out send a transaction email. The
+staff dashboard shows the total locked away. Table `fixed_deposits` (migration V33).
+
+API, for whoever may use the account and for staff: `GET` and `POST /api/accounts/{id}/fixed-deposits`
+(`{"amount", "months"}`), and `POST /api/accounts/{id}/fixed-deposits/{depositId}/close`.
 
 ### Spending alerts
 
@@ -520,6 +685,19 @@ A customer can have 10 active payments. An account with an active one can't be d
 cancelled. The API is `/api/scheduled-payments` in `account-service`: `GET` lists (`customerId=` for staff),
 `POST` sets one up, `POST /{id}/cancel` cancels. The audit log names them `scheduled-<id>`.
 
+### Regular payments
+
+An account's page lists **Regular payments**: transfers it sends again and again to the same account, found
+from its transfers out over the last 13 months. A payment counts when it went at least 3 times, about a week
+(6 to 8 days) or about a month (25 to 35 days) apart each time, with every amount within 25% of the middle
+one (bills change a little), and the last one is less than two gaps ago (otherwise it has probably
+stopped). Several payments to one account on the same day count as one. Each shows the usual amount, when it
+was last paid and when the next is expected. A monthly one that isn't scheduled yet has **Schedule it**,
+which opens the monthly payment dialog filled in; one that is shows **Scheduled**.
+
+Nothing is stored: the list is worked out each time from the ledger, so it needs no job and no migration.
+The API is `GET /api/accounts/{id}/recurring` in `account-service`, for the account's owner and staff.
+
 ### Saved payees
 
 A customer (or staff, for them) can save accounts they pay often under a name, such as "Landlord", under
@@ -531,6 +709,21 @@ unique per customer (ignoring case), as are account numbers; a customer can have
 Removing a payee doesn't change scheduled payments to that account. The API is `/api/payees` in
 `account-service`: `GET` lists (`customerId=` for staff), `POST` saves (`customerId` in the body for staff),
 `DELETE /{id}` removes. The audit log names them `payee-<id>` and keeps the names out.
+
+### Pay by QR code
+
+On their account's page a customer can **Get paid by QR**: a QR code, with an amount if they type one, holding a
+link to this app (`https://<address>/#pay=<account number>&amount=<amount>`), and the same link to copy and
+send. Anyone with an account at the bank who scans it with their phone's camera opens the app; after signing in
+(the link waits through the sign-in page) they see **Pay by QR code** with the account to pay and the amount filled
+in, pick the account to pay from and send it. It is an ordinary transfer: the daily limit, flags and everything
+else apply as usual. The address is removed from the browser's address bar as soon as it is read. Staff are not
+offered it.
+
+The page builds the link from the address it was opened at, so the code works wherever the app is reached
+(the Tailscale name, a real domain or localhost). The gateway draws it as an SVG at `GET /api/pay-qr?link=`
+(signed-in people only, never forwarded to a service), with ZXing, and only for links of that exact shape, so
+it can't be used to draw codes pointing elsewhere.
 
 ### Money requests
 
@@ -593,6 +786,21 @@ out either. While Redis is down, signing in and anything needing a session answe
 start page still loads), and the gateway reports itself unhealthy, which raises `ServiceUnhealthy`.
 Sessions end after 30 minutes unused. If a gateway upgrade changes what a session holds, sessions it
 can't read count as signed out.
+
+### Status page
+
+Anyone can open **`/status.html`** (no sign-in; the sign-in page links to it) to see whether the bank is working:
+the website, signing in, accounts and payments, customer details, help and emails, and staying signed in (Redis),
+each **Working** or **Not working** now, its uptime over 30 days, and a bar per day (UTC) for the last 30 days
+coloured by how much of the day it worked (each bar also says it in words). It refreshes every minute and only
+ever says up or down.
+
+The gateway checks each service's `/actuator/health` and Redis once a minute (`bank.status.check-every`), keeps
+the latest result in memory, and counts checks and passes per part per day in Redis (`bank:status:<day>`, kept
+35 days). The website counts as up for each minute the gateway was running to check, so time it was down shows as
+missing minutes. While Redis is down nothing is recorded, and that part shows as not working. The data is
+`GET /status.json`, public; the page fetches it without cookies, so it works even when sessions don't. For
+alerts and detail, Prometheus and Grafana still have the full picture.
 
 ### Sign-in limits
 

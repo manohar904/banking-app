@@ -3,11 +3,13 @@ package com.bank.account;
 import com.bank.account.category.TransactionCategories;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.CreateAccountRequest;
+import com.bank.account.dto.HolderRequest;
 import com.bank.account.dto.MoneyRequest;
 import com.bank.account.dto.NicknameRequest;
 import com.bank.account.dto.TransactionResponse;
 import com.bank.account.dto.TransferAllowanceResponse;
 import com.bank.account.dto.TransferRequest;
+import com.bank.account.overdraft.Overdrafts;
 import com.bank.account.savings.SavingsInterest;
 import com.bank.account.statement.StatementCsv;
 import com.bank.account.statement.StatementPdf;
@@ -53,6 +55,7 @@ public class AccountController {
     private final SavingsInterest savingsInterest;
     private final TransactionSearch transactionSearch;
     private final TransactionCategories categories;
+    private final Overdrafts overdrafts;
 
     @PostMapping
     public ResponseEntity<AccountResponse> create(@Valid @RequestBody CreateAccountRequest request) {
@@ -73,7 +76,9 @@ public class AccountController {
     public AccountResponse get(@PathVariable Long id) {
         AccountResponse account = accountService.get(id);
         return account.type() == AccountType.SAVINGS
-                ? account.withAnnualInterestRate(savingsInterest.annualRate()) : account;
+                ? account.withAnnualInterestRate(savingsInterest.annualRate())
+                : account.overdraftLimit().signum() > 0 ? account.withAnnualInterestRate(overdrafts.annualRate())
+                : account;
     }
 
     /** For staff finding an account from its number. Customers see their own accounts in the list. */
@@ -94,6 +99,17 @@ public class AccountController {
     @DeleteMapping("/{id}/nickname")
     public AccountResponse removeNickname(@PathVariable Long id) {
         return accountService.rename(id, null);
+    }
+
+    /** Staff make the account joint with another customer. Staff only; see SecurityConfig. */
+    @PostMapping("/{id}/holders")
+    public AccountResponse addHolder(@PathVariable Long id, @Valid @RequestBody HolderRequest request) {
+        return accountService.addHolder(id, request.customerId());
+    }
+
+    @DeleteMapping("/{id}/holders/{customerId}")
+    public AccountResponse removeHolder(@PathVariable Long id, @PathVariable Long customerId) {
+        return accountService.removeHolder(id, customerId);
     }
 
     @PostMapping("/{id}/deposit")
@@ -117,15 +133,14 @@ public class AccountController {
         if (Callers.isStaff(authentication)) {
             return accountService.transfer(id, request.toAccountNumber(), request.amount());
         }
-        return customerTransfers.transfer(Callers.customerIdOf(authentication), id, request.toAccountNumber(),
-                request.amount());
+        return customerTransfers.sendFromApp(Callers.customerIdOf(authentication), id, request);
     }
 
     /** How much the account's owner may still send by transfer today. */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
     @GetMapping("/{id}/transfer-allowance")
-    public TransferAllowanceResponse transferAllowance(@PathVariable Long id) {
-        return customerTransfers.allowance(id);
+    public TransferAllowanceResponse transferAllowance(@PathVariable Long id, Authentication authentication) {
+        return customerTransfers.allowance(id, Callers.isStaff(authentication) ? null : Callers.customerIdOf(authentication));
     }
 
     /**
@@ -169,12 +184,28 @@ public class AccountController {
         return asDownload(file.name(), file.content());
     }
 
+    /** A whole year as a PDF: totals, interest earned and month by month. */
+    @PreAuthorize("@access.canViewAccount(authentication, #id)")
+    @GetMapping(value = "/{id}/statement/year", produces = StatementPdf.CONTENT_TYPE)
+    public ResponseEntity<byte[]> yearEndStatement(@PathVariable Long id, @RequestParam int year) {
+        AccountStatements.File file = accountStatements.forYear(id, year);
+        return asDownload(file.name(), file.content());
+    }
+
     /** The same month's entries as a CSV for spreadsheets, this month unless month=YYYY-MM says otherwise. */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
     @GetMapping(value = "/{id}/statement.csv", produces = StatementCsv.CONTENT_TYPE)
     public ResponseEntity<byte[]> statementCsv(@PathVariable Long id, @RequestParam(required = false) YearMonth month) {
         AccountStatements.File file = accountStatements.csvForMonth(id, month);
         return asDownload(file.name(), file.content(), new MediaType("text", "csv", StandardCharsets.UTF_8));
+    }
+
+    /** A receipt for one transfer, as a PDF. */
+    @PreAuthorize("@access.canViewAccount(authentication, #id)")
+    @GetMapping(value = "/{id}/transactions/{transactionId}/receipt", produces = StatementPdf.CONTENT_TYPE)
+    public ResponseEntity<byte[]> receipt(@PathVariable Long id, @PathVariable Long transactionId) {
+        AccountStatements.File file = accountStatements.receipt(id, transactionId);
+        return asDownload(file.name(), file.content());
     }
 
     /** A PDF sent as an attachment, so the browser saves it under this name rather than showing it. */

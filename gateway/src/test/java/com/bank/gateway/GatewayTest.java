@@ -12,6 +12,7 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublisher;
@@ -84,6 +85,9 @@ class GatewayTest {
 
     @LocalManagementPort
     private int managementPort;
+
+    @Autowired
+    private ServiceStatus status;
 
     @Autowired
     private InternalTokens tokens;
@@ -269,6 +273,10 @@ class GatewayTest {
         assertThat(accounts.lastPath.get()).isEqualTo("/api/loans/4");
         browser.get("/api/cards?customerId=2");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/cards?customerId=2");
+        browser.get("/api/dashboard");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/dashboard");
+        browser.get("/api/reports/interest-and-fees?year=2026");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/reports/interest-and-fees?year=2026");
         browser.get("/api/auth/me");
         assertThat(auth.lastPath.get()).isEqualTo("/api/auth/me");
         browser.write("PUT", "/api/customers/5/login", "{}");
@@ -696,6 +704,41 @@ class GatewayTest {
         assertThat(auth.signInReports).singleElement().satisfies(report -> assertThat(report)
                 .contains(NewDeviceCheck.hash(given))
                 .doesNotContain(NewDeviceCheck.hash("not-one-of-ours")));
+    }
+
+    @Test
+    void theStatusPageIsOpenToAnyoneAndSaysWhichPartsAreUp() throws Exception {
+        status.check();
+
+        HttpResponse<String> page = browser.get("/status.html");
+        HttpResponse<String> answer = browser.get("/status.json");
+
+        assertThat(page.statusCode()).isEqualTo(200);
+        assertThat(answer.statusCode()).isEqualTo(200);
+        assertThat(JsonPath.<List<String>>read(answer.body(), "$.parts[*].key"))
+                .containsExactly("website", "sign-in", "accounts", "customers", "sessions");
+        assertThat(JsonPath.<List<Boolean>>read(answer.body(), "$.parts[*].up")).containsOnly(true);
+        assertThat(JsonPath.<Boolean>read(answer.body(), "$.allUp")).isTrue();
+        assertThat(JsonPath.<List<Object>>read(answer.body(), "$.parts[0].days")).hasSize(30);
+        assertThat(JsonPath.<Double>read(answer.body(), "$.parts[2].days[29]")).isEqualTo(100.0);
+        assertThat(accounts.lastPath.get()).isEqualTo("/actuator/health");
+    }
+
+    @Test
+    void aPayQrCodeIsDrawnOnlyForSignedInPeopleAndOnlyForPayLinks() throws Exception {
+        String link = URLEncoder.encode("https://bank.example/#pay=123456789012&amount=12.50", StandardCharsets.UTF_8);
+        assertThat(browser.get("/api/pay-qr?link=" + link).statusCode()).as("needs sign-in").isEqualTo(401);
+
+        assertThat(browser.signIn().statusCode()).isEqualTo(204);
+        HttpResponse<String> drawn = browser.get("/api/pay-qr?link=" + link);
+        assertThat(drawn.statusCode()).isEqualTo(200);
+        assertThat(drawn.headers().firstValue("Content-Type")).hasValueSatisfying(type -> assertThat(type)
+                .startsWith("image/svg+xml"));
+        assertThat(drawn.body()).startsWith("<svg").contains("<path");
+
+        String elsewhere = URLEncoder.encode("https://evil.example/login", StandardCharsets.UTF_8);
+        assertThat(browser.get("/api/pay-qr?link=" + elsewhere).statusCode()).isEqualTo(400);
+        assertThat(accounts.lastPath.get()).as("never forwarded").isNull();
     }
 
     @Test

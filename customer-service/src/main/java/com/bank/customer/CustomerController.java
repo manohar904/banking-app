@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -35,9 +36,11 @@ public class CustomerController {
         return ResponseEntity.created(URI.create("/api/customers/" + created.id())).body(created);
     }
 
+    /** All customers, or with email= the one with that address (ignoring case), for staff finding someone. */
     @GetMapping
-    public PagedModel<CustomerResponse> list(@PageableDefault(sort = "id") Pageable pageable) {
-        return new PagedModel<>(customerService.list(pageable));
+    public PagedModel<CustomerResponse> list(@RequestParam(required = false) String email,
+            @PageableDefault(sort = "id") Pageable pageable) {
+        return new PagedModel<>(customerService.list(email, pageable));
     }
 
     @PreAuthorize("@access.canViewCustomer(authentication, #id)")

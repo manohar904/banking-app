@@ -10,6 +10,10 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
 
     boolean existsByEmail(String email);
 
+    /** Staff finding a customer by email, ignoring case. */
+    org.springframework.data.domain.Page<Customer> findByEmailIgnoreCase(String email,
+            org.springframework.data.domain.Pageable pageable);
+
     boolean existsByEmailAndIdNot(String email, Long id);
 
     /** Locks the row until the transaction ends, for checks that must not run side by side. */

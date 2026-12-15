@@ -130,7 +130,7 @@ public class RoundUps {
         if (savings == null || savings.getAccountNumber().equals(paidTo)) {
             return; // Money already going into the savings account is not rounded up again.
         }
-        if (account.getBalance().compareTo(extra) < 0) {
+        if (account.ownMoneyAvailable().compareTo(extra) < 0) { // never into an overdraft
             log.debug("Round-up of {} skipped on account {}: not enough money", extra, account.getId());
             return;
         }
@@ -158,14 +158,14 @@ public class RoundUps {
         from.withdraw(amount);
         Account saved = accounts.saveAndFlush(from);
         ledger.save(new AccountTransaction(saved, TransactionType.ROUND_UP_OUT, amount, transferId,
-                to.getAccountNumber(), false));
+                to.getAccountNumber(), null));
     }
 
     private void give(Account to, Account from, BigDecimal amount, UUID transferId) {
         to.deposit(amount);
         Account saved = accounts.saveAndFlush(to);
         ledger.save(new AccountTransaction(saved, TransactionType.ROUND_UP_IN, amount, transferId,
-                from.getAccountNumber(), false));
+                from.getAccountNumber(), null));
     }
 
     private Optional<Rule> rule(Long accountId) {

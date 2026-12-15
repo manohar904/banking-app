@@ -368,6 +368,22 @@ body.customer-view .layout { grid-template-columns: minmax(0, 1fr); max-width: 8
 /* A spending alert reuses the goal's card and bar: checking colours, and red once over the amount. */
 .spend-bar span { background: var(--card-checking); }
 .spend-bar-over span { background: var(--negative); }
+/* Regular payments found from an account's history, one row each. */
+.recurring-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.recurring-item {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 0; border-top: 1px solid var(--border);
+}
+.recurring-item p { margin: 2px 0 0; }
+.joint-badge { margin-left: 6px; font-size: 0.72rem; vertical-align: middle; }
+/* A pay-me QR code: dark on white whatever the theme, so every camera reads it. */
+.qr-image {
+  display: block; width: min(240px, 70vw); height: auto; aspect-ratio: 1; margin: 12px auto 4px;
+  padding: 8px; border-radius: 12px; background: #fff; image-rendering: pixelated;
+}
+/* Savings pots, one block each inside the Pots card. */
+.pot-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.pot { padding: 10px 0; border-top: 1px solid var(--border); }
 
 .money-form {
   display: flex;
@@ -478,6 +494,8 @@ td.wrap { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .audit-source { max-width: 260px; margin-top: 12px; }
 
 .txn { display: inline-flex; align-items: center; gap: 10px; }
+/* Something to do with one entry, such as saving its receipt. */
+.entry-action { margin-left: 10px; font-size: 0.85rem; }
 
 .txn-icon {
   display: grid;
@@ -764,3 +782,51 @@ button.tile-flags:hover:not(:disabled) { background: var(--danger-soft); }
 .flag-main .money { font-weight: 600; margin-left: auto; }
 .flag-reasons { display: flex; flex-wrap: wrap; gap: 6px; }
 .link-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; cursor: pointer; }
+
+/* The staff dashboard: tiles of figures. Text stays in text colours; a figure needing action also says so in words. */
+.tile-dashboard { background: var(--sky-soft); color: var(--sky); }
+button.tile-dashboard:hover:not(:disabled) { background: var(--sky-soft); }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 10px 0 0; }
+.stat {
+  display: flex; flex-direction: column; gap: 4px; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-soft);
+}
+.stat-attention { border-color: var(--danger); }
+.stat-label { font-size: 0.85rem; color: var(--muted); }
+.stat-value { font-size: 1.45rem; font-variant-numeric: tabular-nums; color: var(--text); }
+.stat-note { font-size: 0.82rem; }
+.stat .badge { align-self: flex-start; }
+
+/* Staff notes about a customer. */
+.note-form { display: grid; gap: 8px; margin-top: 10px; }
+.note-form textarea { width: 100%; resize: vertical; font: inherit; }
+.note-form button { justify-self: start; }
+.note-form .inline-check { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; font-size: 0.9rem; }
+.note-form .inline-check input { width: auto; margin: 0; }
+.note-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.note { padding: 10px 0; border-top: 1px solid var(--border); }
+.note-pinned { border-left: 3px solid var(--accent); padding-left: 10px; }
+.note-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.note-foot .button-row { margin-left: auto; }
+.tile-report { background: var(--positive-soft); color: var(--positive); }
+button.tile-report:hover:not(:disabled) { background: var(--positive-soft); }
+.total-row th, .total-row td { font-weight: 700; border-top: 2px solid var(--border); }
+
+/* The public status page: a bar per day for each part, coloured by how much of the day it worked. */
+.status-page { padding: 24px 16px; }
+.status-panel { max-width: 760px; margin: 0 auto; }
+.status-overall { margin: 8px 0; padding: 12px 16px; border-radius: 12px; font-weight: 700; background: var(--surface-soft); }
+.status-good { background: var(--positive-soft); color: var(--positive); }
+.status-bad { background: var(--danger-soft); color: var(--danger); }
+.status-parts { list-style: none; margin: 16px 0; padding: 0; }
+.status-part { padding: 12px 0; border-top: 1px solid var(--border); }
+.status-part-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.status-uptime { margin-left: auto; font-size: 0.88rem; }
+.status-days { display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; margin-top: 8px; }
+.status-day { display: block; height: 28px; border-radius: 4px; }
+.status-key { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; border-radius: 2px; vertical-align: middle; }
+.status-day-good { background: var(--positive); }
+.status-day-some { background: #d97706; }
+.status-day-bad { background: var(--danger); }
+.status-day-none { background: var(--border); }

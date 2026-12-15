@@ -2,6 +2,9 @@ package com.bank.customer;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,6 +27,9 @@ final class TransactionMessages {
 
     /** Published by account-service when a transfer the customer sent looks unusual. May not be them, so always sent. */
     static final String PAYMENT_FLAGGED = "PAYMENT_FLAGGED";
+
+    /** Published by account-service on the first of each month: last month in short, for each customer. */
+    static final String MONTHLY_SUMMARY = "MONTHLY_SUMMARY";
 
     /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
     static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
@@ -73,6 +79,12 @@ final class TransactionMessages {
         }
         if (BUDGET.contains(type)) {
             return budget(event, type, data);
+        }
+        if (type.equals(MONTHLY_SUMMARY)) {
+            return monthlySummary(event, data);
+        }
+        if (type.equals("OVERDRAFT_LIMIT_SET")) {
+            return overdraftLimit(event, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -198,6 +210,56 @@ final class TransactionMessages {
                         + " app, and tell us through Help straight away.\n");
     }
 
+    /**
+     * Last month in short, per account: money in, money out and the balance at the end. Sent like other
+     * transaction emails, so only to customers who have them on; it is always in the app.
+     */
+    private static Message monthlySummary(JsonNode event, JsonNode data) {
+        if (!data.has("customerId") || !data.has("month") || !data.path("accounts").isArray()) {
+            return null;
+        }
+        String month;
+        try {
+            month = YearMonth.parse(data.path("month").asString())
+                    .format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH));
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+        StringBuilder detail = new StringBuilder();
+        data.path("accounts").forEach(account -> {
+            String type = account.path("type").asString("");
+            String kind = type.isEmpty() ? "Account" : type.charAt(0) + type.substring(1).toLowerCase(Locale.ROOT);
+            detail.append(kind).append(" account ending ").append(account.path("accountEnding").asString(""))
+                    .append(": in ").append(money(account.path("moneyIn")))
+                    .append(", out ").append(money(account.path("moneyOut")))
+                    .append(", balance at the end of the month ").append(money(account.path("closingBalance")))
+                    .append("\n");
+        });
+        if (detail.isEmpty()) {
+            return null;
+        }
+        detail.append("In total: ").append(money(data.path("moneyIn"))).append(" in and ")
+                .append(money(data.path("moneyOut"))).append(" out.\n")
+                .append("Your statements for the month are on each account's page in the app.\n");
+        return new Message(event.path("eventId").asString(), MONTHLY_SUMMARY, data.path("customerId").asLong(),
+                "Your summary for " + month, detail.toString());
+    }
+
+    /** Staff gave a checking account an overdraft, changed it or took it away. */
+    private static Message overdraftLimit(JsonNode event, JsonNode data) {
+        if (!data.has("customerId") || !data.path("overdraftLimit").isNumber()) {
+            return null;
+        }
+        String ending = data.path("accountEnding").asString("");
+        boolean removed = data.path("overdraftLimit").decimalValue().signum() == 0;
+        return new Message(event.path("eventId").asString(), "OVERDRAFT_LIMIT_SET", data.path("customerId").asLong(),
+                removed ? "The overdraft on your account ending " + ending + " was removed"
+                        : "Your account ending " + ending + " now has an overdraft of " + money(data.path("overdraftLimit")),
+                removed ? "The balance can no longer go below zero.\n"
+                        : "The balance can go down to minus this amount. Interest is charged monthly on each day's"
+                                + " overdrawn balance; the rate is on the account's page.\n");
+    }
+
     /** A category budget nearly used up, or passed, this month. */
     private static Message budget(JsonNode event, String type, JsonNode data) {
         if (!data.has("customerId") || !data.path("amount").isNumber() || !data.path("budget").isNumber()) {
@@ -219,6 +281,10 @@ final class TransactionMessages {
             case "MONEY_DEPOSITED" -> "Deposit of %s to your account ending %s";
             case "MONEY_WITHDRAWN" -> "Withdrawal of %s from your account ending %s";
             case "INTEREST_PAID" -> "Interest of %s paid into your account ending %s";
+            case "OVERDRAFT_INTEREST_CHARGED" -> "Overdraft interest of %s taken from your account ending %s";
+            case "CASHBACK_PAID" -> "Card cashback of %s paid into your account ending %s";
+            case "FIXED_DEPOSIT_OPENED" -> "Fixed deposit of %s opened from your account ending %s";
+            case "FIXED_DEPOSIT_PAID_OUT" -> "Fixed deposit paid out: %s into your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";
@@ -255,7 +321,15 @@ final class TransactionMessages {
                     + ". Purchases that would go over it are refused.\n";
         }
         if (data.path("balanceAfter").isNumber()) {
-            return "New balance: " + money(data.path("balanceAfter")) + "\n";
+            String fixedDeposit = "";
+            if (data.has("maturesOn")) {
+                fixedDeposit = "It is paid back with its interest on " + data.path("maturesOn").asString() + ".\n";
+            } else if (data.path("principal").isNumber() && data.path("interest").isNumber()) {
+                fixedDeposit = "You put in " + money(data.path("principal")) + " and earned "
+                        + money(data.path("interest")) + " in interest"
+                        + (data.path("early").asBoolean(false) ? ", at the lower rate for closing it early" : "") + ".\n";
+            }
+            return fixedDeposit + "New balance: " + money(data.path("balanceAfter")) + "\n";
         }
         if (data.path("owedAfter").isNumber()) {
             return "Now owed on the card: " + money(data.path("owedAfter")) + "\n";

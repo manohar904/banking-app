@@ -50,6 +50,7 @@
         <button id="forgot-password" type="button">Forgot password?</button>
         <button class="primary" type="submit">Sign in</button>
       </div>
+      <p class="muted">Trouble signing in? <a href="/status.html">See if the bank is working</a>.</p>
     </form>
     <form id="code-form" class="panel login-panel" novalidate hidden>
       <h2>Enter your code</h2>
@@ -367,6 +368,138 @@
       <div class="actions">
         <button type="button" data-cancel>Cancel</button>
         <button class="primary" type="submit">Save goal</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="transfer-code-dialog">
+    <form id="transfer-code-form" method="dialog" novalidate>
+      <h2>Confirm this transfer</h2>
+      <p id="transfer-code-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Code from the email
+        <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 digits" required>
+        <span class="field-error" data-error-for="code"></span>
+      </label>
+      <p class="muted">Never give this code to anyone, including bank staff. If you didn't start this transfer, cancel and change your password.</p>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Send transfer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="holder-dialog">
+    <form id="holder-form" method="dialog" novalidate>
+      <h2>Add a joint holder</h2>
+      <p class="muted">The customer will see this account and be able to send money from it, as the owner can. Check who they are first: they must already be a customer.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Their email
+        <input name="email" type="email" autocomplete="off" required>
+        <span class="field-error" data-error-for="email"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Add holder</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="qr-dialog">
+    <form id="qr-form" method="dialog" novalidate>
+      <h2>Get paid by QR code</h2>
+      <p class="muted">Show this code to someone with an account at this bank. Scanning it with their phone's camera opens the app, ready to pay into <strong id="qr-account"></strong>.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Amount <small class="muted">(optional)</small>
+        <input name="amount" inputmode="decimal" autocomplete="off" placeholder="Let them choose">
+        <span class="field-error" data-error-for="amount"></span>
+      </label>
+      <img id="qr-image" class="qr-image" alt="QR code to pay into this account" width="240" height="240">
+      <p id="qr-caption" class="muted"></p>
+      <label>Or send the link
+        <input id="qr-link" readonly>
+      </label>
+      <div class="actions">
+        <button type="button" id="qr-copy">Copy link</button>
+        <button class="primary" type="button" data-cancel>Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pay-link-dialog">
+    <form id="pay-link-form" method="dialog" novalidate>
+      <h2>Pay by QR code</h2>
+      <p class="muted">You opened a link to pay <strong id="pay-link-to" class="number"></strong>. Check the account and amount with the person you are paying before you send it.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Pay from
+        <select name="fromAccountId"></select>
+        <span class="field-error" data-error-for="fromAccountId"></span>
+      </label>
+      <label>Amount
+        <input name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required>
+        <span class="field-error" data-error-for="amount"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Pay</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pot-dialog">
+    <form id="pot-form" method="dialog" novalidate>
+      <h2>New pot</h2>
+      <p class="muted">A pot keeps part of this account's balance aside for something. The money stays in the account and earns interest, but can't be withdrawn or sent until you take it out of the pot.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Name
+        <input name="name" maxlength="30" autocomplete="off" placeholder="For example, Holiday" required>
+        <span class="field-error" data-error-for="name"></span>
+      </label>
+      <label>Target <small class="muted">(optional)</small>
+        <input name="targetAmount" inputmode="decimal" autocomplete="off" placeholder="1000.00">
+        <span class="field-error" data-error-for="targetAmount"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Make pot</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pot-money-dialog">
+    <form id="pot-money-form" method="dialog" novalidate>
+      <h2 id="pot-money-title">Add to pot</h2>
+      <p id="pot-money-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Amount
+        <input name="amount" inputmode="decimal" autocomplete="off" placeholder="0.00" required>
+        <span class="field-error" data-error-for="amount"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="deposit-dialog">
+    <form id="deposit-form" method="dialog" novalidate>
+      <h2>New fixed deposit</h2>
+      <p class="muted">The money leaves this account now and comes back with its interest at the end. The rate doesn't change in between.</p>
+      <p id="deposit-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Amount
+        <input name="amount" inputmode="decimal" autocomplete="off" placeholder="1000.00" required>
+        <span class="field-error" data-error-for="amount"></span>
+      </label>
+      <label>For how long
+        <select name="months"></select>
+        <span class="field-error" data-error-for="months"></span>
+      </label>
+      <p id="deposit-preview" role="status"></p>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Lock it away</button>
       </div>
     </form>
   </dialog>

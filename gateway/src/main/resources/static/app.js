@@ -53,17 +53,21 @@ let selectionVersion = 0;
 const $ = (id) => document.getElementById(id);
 
 class ApiError extends Error {
-  constructor(message, status, fieldErrors) {
+  /** data is the whole answer, for the few errors that carry more than a message. */
+  constructor(message, status, fieldErrors, data = null) {
     super(message);
     this.status = status;
     this.fieldErrors = fieldErrors ?? {};
+    this.data = data;
   }
 }
 
 const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit", "sentToday", "remainingToday",
   "principal", "monthlyPayment", "remainingPrincipal", "nextPaymentAmount", "totalRepayable", "totalInterest",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
-  "targetAmount", "remaining", "perMonth"]);
+  "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside", "overdraftLimit",
+  "savingsInterestPaid", "overdraftInterest", "loanInterest", "cardInterest", "earned", "net", "waiting", "paidTotal",
+  "interestIfClosedNow"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -134,7 +138,7 @@ async function api(path, options = {}) {
     showLogin("Your session has ended. Please sign in again.");
   }
   if (!response.ok) {
-    throw new ApiError(data?.detail ?? `The request failed (${response.status}).`, response.status, data?.errors);
+    throw new ApiError(data?.detail ?? `The request failed (${response.status}).`, response.status, data?.errors, data);
   }
   return data;
 }
@@ -232,7 +236,11 @@ async function openAuditLog(source = "accounts", page = 0) {
   state.findAccount = false;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
+  state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   let audit = { source, entries: { content: [], page: null }, actors: {} };
   let failure = null;
@@ -278,7 +286,11 @@ async function selectCustomer(id) {
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
+  state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   try {
     const [customer, accounts, loans, cards, scheduled, payees, moneyRequests] = await Promise.all([
@@ -298,6 +310,8 @@ async function selectCustomer(id) {
     state.scheduled = scheduled;
     state.payees = payees;
     state.moneyRequests = moneyRequests;
+    state.notes = isStaff() ? await fetchNotes(id) : null;
+    if (version !== selectionVersion) return;
     state.account = null;
     state.loan = null;
     state.card = null;
@@ -329,7 +343,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -340,6 +354,10 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/round-up`).catch(() => undefined),
       api(`/api/accounts/${id}/categories`).catch(() => undefined),
       api(`/api/accounts/${id}/budgets`).catch(() => undefined),
+      api(`/api/accounts/${id}/recurring`).catch(() => undefined),
+      state.accounts.find((known) => known.id === id)?.type === "SAVINGS"
+        ? api(`/api/accounts/${id}/pots`).catch(() => undefined) : undefined,
+      api(`/api/accounts/${id}/fixed-deposits`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -349,6 +367,11 @@ async function selectAccount(id, transactionPage = 0) {
     state.categories = categories; // undefined: could not be loaded
     state.categoriesMonth = null; // this month
     state.budgets = budgets; // undefined: could not be loaded
+    state.recurring = recurring; // the same
+    state.pots = pots; // the same, and for accounts other than savings
+    state.fixedDeposits = fixedDeposits; // undefined: could not be loaded
+    state.holderNames = isStaff() ? await holderNames(account) : {};
+    if (version !== selectionVersion) return;
     state.loan = null;
     state.card = null;
     state.allowance = allowance;
@@ -413,7 +436,11 @@ function welcomePanel() {
       el("button", { type: "button", class: "welcome-tile tile-help", onclick: () => openHelp() },
         el("strong", {}, "Help requests"), el("span", {}, "Answer customers' questions.")),
       el("button", { type: "button", class: "welcome-tile tile-flags", onclick: () => openFlagBoard() },
-        el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual."))));
+        el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual.")),
+      el("button", { type: "button", class: "welcome-tile tile-dashboard", onclick: () => openDashboard() },
+        el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing.")),
+      el("button", { type: "button", class: "welcome-tile tile-report", onclick: () => openReport() },
+        el("strong", {}, "Interest and fees"), el("span", {}, "Interest paid and taken, month by month."))));
 }
 
 /** The Customers tile: the first customer in the list, or the New customer form if there are none. */
@@ -433,7 +460,11 @@ function openFindAccount() {
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.customer = null;
   state.account = null;
   state.detailError = null;
@@ -533,6 +564,14 @@ function renderDetail() {
     detail.replaceChildren(...[error, flagBoardPanel()].filter(Boolean));
     return;
   }
+  if (state.dashboard) {
+    detail.replaceChildren(...[error, dashboardPanel()].filter(Boolean));
+    return;
+  }
+  if (state.report) {
+    detail.replaceChildren(...[error, reportPanel()].filter(Boolean));
+    return;
+  }
   if (state.audit) {
     detail.replaceChildren(...[error, auditPanel()].filter(Boolean));
     return;
@@ -585,7 +624,8 @@ function customerPanel() {
     },
     el("span", { class: "account-name" },
       el("span", { class: "account-icon", "aria-hidden": "true" }, account.type.charAt(0)),
-      el("span", {}, accountName(account), el("small", { class: "number muted" }, account.accountNumber))),
+      el("span", {}, accountName(account), isJoint(account) ? el("span", { class: "badge badge-off joint-badge" }, "Joint") : null,
+        el("small", { class: "number muted" }, account.accountNumber))),
     el("span", { class: "money" }, moneyFormat.format(account.balance)))));
 
   return el("div", { class: "panel" },
@@ -601,6 +641,7 @@ function customerPanel() {
         el("button", { type: "button", class: "danger", onclick: confirmDeleteCustomer }, "Delete"),
         el("button", { type: "button", onclick: closeCustomer }, "Close")) : null),
     transactionEmailsRow(customer),
+    notesSection(customer),
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Accounts"),
       isStaff() ? el("button", { type: "button", onclick: openAccountDialog }, "New account") : null),
@@ -612,6 +653,83 @@ function customerPanel() {
     ...scheduledSection(),
     ...payeesSection(),
     ...loansSection());
+}
+
+/* ---------- Customer notes (staff only) ---------- */
+
+/** The notes with their authors' names, or undefined when they can't be loaded (the rest of the page still works). */
+async function fetchNotes(customerId) {
+  try {
+    const list = await api(`/api/customers/${customerId}/notes`);
+    const ids = [...new Set(list.map((note) => note.authorUserId))];
+    const actors = ids.length ? await api(`/api/auth/audit/actors?ids=${ids.join(",")}`).catch(() => ({})) : {};
+    return { list, actors };
+  } catch {
+    return undefined;
+  }
+}
+
+async function changeNotes(customerId, request, message) {
+  const list = await request;
+  const fresh = await fetchNotes(customerId);
+  state.notes = fresh ?? { list, actors: state.notes?.actors ?? {} };
+  toast(message);
+  renderDetail();
+}
+
+function notesSection(customer) {
+  if (!isStaff() || state.notes === null) return null;
+  if (state.notes === undefined) return el("p", { class: "muted" }, "Notes could not be loaded.");
+  const { list, actors } = state.notes;
+  const text = el("textarea", { name: "text", rows: "2", maxlength: "1000", placeholder: "For example: called on 3 Dec about a lost card", "aria-label": "New note" });
+  const pinned = el("input", { type: "checkbox", name: "pinned" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const add = el("button", { type: "submit" }, "Add note");
+  const items = list.map((note) => el("li", { class: `note${note.pinned ? " note-pinned" : ""}` },
+    el("p", { class: "note-text" }, note.text),
+    el("div", { class: "note-foot" },
+      el("small", { class: "muted" },
+        `${actors[note.authorUserId] ?? `User ${note.authorUserId}`} · ${dateFormat.format(new Date(note.createdAt))}`),
+      note.pinned ? el("span", { class: "badge badge-off" }, "Pinned") : null,
+      el("div", { class: "button-row" },
+        el("button", {
+          type: "button",
+          onclick: () => changeNotes(customer.id,
+            api(`/api/customers/${customer.id}/notes/${note.id}/pinned?pinned=${!note.pinned}`, { method: "PUT" }),
+            note.pinned ? "Note unpinned." : "Note pinned to the top.").catch((failure) => toast(failure.message, "error")),
+        }, note.pinned ? "Unpin" : "Pin"),
+        el("button", {
+          type: "button",
+          onclick: () => openConfirm("Remove this note?", "It will be gone for all staff.", () =>
+            changeNotes(customer.id, api(`/api/customers/${customer.id}/notes/${note.id}`, { method: "DELETE" }), "Note removed."), "Remove"),
+        }, "Remove")))));
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Notes"), el("span", { class: "badge badge-off" }, "Staff only")),
+    el("p", { class: "muted" }, "For staff helping this customer next. The customer never sees these."),
+    el("form", {
+      class: "note-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        if (!text.value.trim()) {
+          error.textContent = "Write the note first.";
+          return;
+        }
+        error.textContent = "";
+        add.disabled = true;
+        try {
+          await changeNotes(customer.id, api(`/api/customers/${customer.id}/notes`, {
+            method: "POST", body: { text: text.value.trim(), pinned: pinned.checked },
+          }), "Note added.");
+          return;
+        } catch (failure) {
+          error.textContent = failure.fieldErrors.text ?? failure.message;
+        }
+        add.disabled = false;
+      },
+    }, text, el("label", { class: "inline-check" }, pinned, " Pin to the top"), add),
+    error,
+    items.length ? el("ul", { class: "note-list" }, ...items) : el("p", { class: "empty" }, "No notes yet."));
 }
 
 function auditActor(entry, actors) {
@@ -677,7 +795,31 @@ function entryLabel(entry) {
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
   if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
   if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "OVERDRAFT_INTEREST") return "Overdraft interest";
+  if (entry.type === "CASHBACK") return "Card cashback";
+  if (entry.type === "FIXED_DEPOSIT_OUT") return "Fixed deposit opened";
+  if (entry.type === "FIXED_DEPOSIT_IN") return "Fixed deposit paid out";
   return titleCase(entry.type);
+}
+
+/** Saves a PDF receipt for one transfer. */
+function receiptButton(account, entry) {
+  return el("button", {
+    type: "button",
+    class: "link-button entry-action",
+    "aria-label": `Receipt for ${entryLabel(entry)}, ${moneyFormat.format(entry.amount)}`,
+    onclick: async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await download(`/api/accounts/${account.id}/transactions/${entry.id}/receipt`, `receipt-${entry.id}.pdf`);
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    },
+  }, "Receipt");
 }
 
 function savingsInterestText(account) {
@@ -731,6 +873,385 @@ function savingsGoalSection(account, goal) {
       "aria-valuenow": String(percent),
     }, fill),
     detail);
+}
+
+/* ---------- Transfers with a code ---------- */
+
+/**
+ * Sends a transfer. A large one comes back asking for the code just emailed (428): the customer is asked for it
+ * and the transfer is sent again with it. Rejects if they close the dialog without sending it.
+ */
+async function sendTransfer(accountId, body) {
+  try {
+    return await api(`/api/accounts/${accountId}/transfer`, { method: "POST", body });
+  } catch (error) {
+    if (error.status !== 428 || !error.data?.confirmationId) throw error;
+    return askForTransferCode(accountId, body, error.data);
+  }
+}
+
+let codeRequest = null;
+
+function askForTransferCode(accountId, body, asked) {
+  return new Promise((resolve, reject) => {
+    codeRequest = { accountId, body, confirmationId: asked.confirmationId, resolve, reject, done: false };
+    const form = $("transfer-code-form");
+    form.reset();
+    showFormError(form, null);
+    clearFieldErrors(form);
+    $("transfer-code-message").textContent =
+      `To send ${moneyFormat.format(body.amount)} to ${otherAccountText(body.toAccountNumber)}, enter the code we just emailed to ${asked.sentTo}. It works for ${asked.minutes} minutes, for this transfer only.`;
+    $("transfer-code-dialog").showModal();
+  });
+}
+
+$("transfer-code-dialog").addEventListener("close", () => {
+  if (codeRequest && !codeRequest.done) codeRequest.reject(new ApiError("The transfer was not sent.", 0));
+  codeRequest = null;
+});
+
+$("transfer-code-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const request = codeRequest;
+  const code = form.elements.code.value.trim();
+  if (!/^\d{6}$/.test(code)) {
+    form.querySelector("[data-error-for=code]").textContent = "Enter the 6 digits from the email.";
+    return;
+  }
+  submitDialog($("transfer-code-dialog"), form, async () => {
+    const sent = await api(`/api/accounts/${request.accountId}/transfer`, {
+      method: "POST",
+      body: { ...request.body, confirmationId: request.confirmationId, code },
+    });
+    request.done = true;
+    request.resolve(sent);
+  });
+};
+
+/* ---------- Overdraft ---------- */
+
+/**
+ * A checking account's overdraft: what it costs, for everyone; staff can also set the limit. Shown to customers
+ * only when they have one.
+ */
+function overdraftSection(account) {
+  const limit = Number(account.overdraftLimit ?? 0);
+  if (!isStaff() && limit <= 0) return null;
+  const rate = account.annualInterestRate == null ? "" : ` at ${Number(account.annualInterestRate).toFixed(2)}% a year`;
+  const overdrawn = Number(account.balance) < 0;
+  const text = limit > 0
+    ? `This account can go down to −${moneyFormat.format(limit)}. Interest is charged${rate} on each day's overdrawn balance, taken on the 1st of each month for the month before.`
+    : "No overdraft: the balance can't go below zero.";
+  if (!isStaff()) {
+    return el("div", { class: "goal" },
+      el("div", { class: "goal-head" }, el("h3", {}, "Overdraft"),
+        overdrawn ? el("span", { class: "badge badge-danger" }, "Overdrawn") : null),
+      el("p", { class: "muted" }, text));
+  }
+  const input = el("input", { name: "limit", inputmode: "decimal", autocomplete: "off", value: limit > 0 ? account.overdraftLimit : "", placeholder: "0.00", "aria-label": "Overdraft limit" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const save = el("button", { type: "submit" }, "Save limit");
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Overdraft"),
+      overdrawn ? el("span", { class: "badge badge-danger" }, "Overdrawn") : null),
+    el("p", { class: "muted" }, text),
+    el("form", {
+      class: "money-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        const value = input.value.trim().replace(/,/g, "") || "0";
+        if (!AMOUNT_PATTERN.test(value)) {
+          error.textContent = "Enter an amount, with at most 2 decimals. 0 removes the overdraft.";
+          return;
+        }
+        error.textContent = "";
+        save.disabled = true;
+        try {
+          await api(`/api/accounts/${account.id}/overdraft`, { method: "PUT", body: { limit: value } });
+          toast(Number(value) > 0 ? `Overdraft limit set to ${moneyFormat.format(value)}.` : "Overdraft removed.");
+          await selectAccount(account.id);
+          return;
+        } catch (failure) {
+          error.textContent = failure.fieldErrors.limit ?? failure.message;
+        }
+        save.disabled = false;
+      },
+    }, el("label", {}, "Overdraft limit", input), save),
+    error);
+}
+
+/* ---------- Joint accounts ---------- */
+
+/** Staff only: the names of everyone who holds the account, by customer id. A name that can't be had is left out. */
+async function holderNames(account) {
+  const ids = [account.customerId, ...(account.jointHolderIds ?? [])];
+  const found = await Promise.all(ids.map((id) => api(`/api/customers/${id}`).catch(() => null)));
+  return Object.fromEntries(found.filter(Boolean).map((customer) => [customer.id, `${customer.firstName} ${customer.lastName}`]));
+}
+
+const isJoint = (account) => (account.jointHolderIds?.length ?? 0) > 0;
+
+/** Who holds the account: staff see and change it; a holder is told how a joint account works. */
+function jointSection(account) {
+  const holders = account.jointHolderIds ?? [];
+  const ownedByOther = state.customer && account.customerId !== state.customer.id;
+  if (!holders.length) {
+    return isStaff()
+      ? el("div", { class: "goal goal-empty" },
+        el("p", { class: "muted" }, "Make this a joint account to share it with another customer."),
+        el("button", { type: "button", onclick: () => openHolderDialog(account) }, "Add joint holder"))
+      : null;
+  }
+  if (!isStaff()) {
+    return el("div", { class: "goal" },
+      el("div", { class: "goal-head" }, el("h3", {}, "Joint account")),
+      el("p", { class: "muted" }, `${ownedByOther ? "You hold this account with the customer who opened it" : `You share this account with ${holders.length === 1 ? "another customer" : `${holders.length} other customers`}`}. `
+        + "Everyone who holds it can see it and send money from it. Each person's daily transfer limit counts only what they send."));
+  }
+  const name = (id) => state.holderNames?.[id] ?? `Customer ${id}`;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Joint account"),
+      holders.length < 3 ? el("button", { type: "button", onclick: () => openHolderDialog(account) }, "Add joint holder") : null),
+    el("ul", { class: "recurring-list" },
+      el("li", { class: "recurring-item" }, el("span", {}, name(account.customerId), " ", el("span", { class: "badge badge-off" }, "Owner"))),
+      ...holders.map((id) => el("li", { class: "recurring-item" },
+        el("span", {}, name(id)),
+        el("button", { type: "button", onclick: () => confirmRemoveHolder(account, id, name(id)) }, "Remove")))),
+    el("p", { class: "muted" }, "Every holder can see the account and send money from it. Loans, cards, round-ups and scheduled payments stay with the owner."));
+}
+
+let holderAccount = null;
+
+function openHolderDialog(account) {
+  holderAccount = account;
+  const form = $("holder-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("holder-dialog").showModal();
+}
+
+function confirmRemoveHolder(account, customerId, name) {
+  openConfirm(`Take ${name} off this account?`,
+    "They will no longer see the account or be able to send money from it. Nothing else changes.",
+    async () => {
+      await api(`/api/accounts/${account.id}/holders/${customerId}`, { method: "DELETE" });
+      toast(`${name} taken off the account.`);
+      await selectAccount(account.id);
+    }, "Take off");
+}
+
+/* ---------- Pay by QR code ---------- */
+
+/** The link a QR code holds: this app, opened on a pay form for the account, perhaps with an amount. */
+function payLink(accountNumber, amount) {
+  return `${window.location.origin}/#pay=${accountNumber}${amount ? `&amount=${amount}` : ""}`;
+}
+
+let qrAccount = null;
+let qrTimer;
+
+function openQrDialog(account) {
+  qrAccount = account;
+  const form = $("qr-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("qr-account").textContent = `${accountName(account)} ${account.accountNumber}`;
+  updateQr();
+  $("qr-dialog").showModal();
+}
+
+/** Redraws the code a moment after the amount stops changing. An amount that isn't valid yet is left out. */
+function updateQr() {
+  clearTimeout(qrTimer);
+  qrTimer = setTimeout(() => {
+    const form = $("qr-form");
+    const typed = form.elements.amount.value.trim().replace(/,/g, "");
+    const valid = typed === "" || (AMOUNT_PATTERN.test(typed) && Number(typed) > 0);
+    form.querySelector("[data-error-for=amount]").textContent = valid ? "" : "Enter an amount above zero, with at most 2 decimals.";
+    const link = payLink(qrAccount.accountNumber, valid ? typed : "");
+    $("qr-image").src = `/api/pay-qr?link=${encodeURIComponent(link)}`;
+    $("qr-link").value = link;
+    $("qr-caption").textContent = valid && typed
+      ? `Scanning this pays ${moneyFormat.format(typed)} into this account.`
+      : "Scanning this pays into this account. The person paying chooses the amount.";
+  }, 300);
+}
+
+/** Read from the address once at start: who to pay, from a scanned code. Removed from the address bar straight away. */
+const payLinkMatch = window.location.hash.match(/^#pay=(\d{12})(?:&amount=(\d{1,17}(?:\.\d{1,2})?))?$/);
+let pendingPay = payLinkMatch ? { accountNumber: payLinkMatch[1], amount: payLinkMatch[2] ?? "" } : null;
+if (payLinkMatch) history.replaceState(null, "", window.location.pathname);
+
+let payingLink = null;
+
+/** After sign-in: a customer who opened a pay link is asked which account to pay from. Staff can't send this way. */
+function openPayLinkDialog() {
+  if (!pendingPay || isStaff()) return;
+  payingLink = pendingPay;
+  pendingPay = null;
+  const form = $("pay-link-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  const own = state.accounts.filter((account) => account.accountNumber !== payingLink.accountNumber);
+  if (!own.length) {
+    toast("You have no account to pay from.", "error");
+    return;
+  }
+  form.elements.fromAccountId.replaceChildren(...own.map((account) =>
+    el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.available ?? account.balance)})`)));
+  $("pay-link-to").textContent = otherAccountText(payingLink.accountNumber);
+  form.elements.amount.value = payingLink.amount;
+  $("pay-link-dialog").showModal();
+}
+
+/* ---------- Savings pots ---------- */
+
+/** The savings account's pots: money put aside inside it, each with what is in it and how close to its target. */
+function potsSection(account, pots) {
+  if (pots === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const items = pots.pots.map((pot) => {
+    let bar = null;
+    if (pot.percent != null) {
+      // Set through the style property: the page's content security policy blocks style attributes.
+      const fill = el("span");
+      fill.style.width = `${pot.percent}%`;
+      bar = el("div", {
+        class: `goal-bar${pot.percent >= 100 ? " goal-bar-done" : ""}`,
+        role: "progressbar",
+        "aria-label": `${pot.name}: ${pot.percent}% of its target`,
+        "aria-valuemin": "0",
+        "aria-valuemax": "100",
+        "aria-valuenow": String(pot.percent),
+      }, fill);
+    }
+    return el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", {}, pot.name),
+        el("div", { class: "button-row" },
+          el("button", { type: "button", onclick: () => openPotMoneyDialog(account, pot, "add") }, "Add"),
+          el("button", { type: "button", disabled: Number(pot.amount) <= 0, onclick: () => openPotMoneyDialog(account, pot, "take") }, "Take out"),
+          el("button", { type: "button", onclick: () => confirmRemovePot(account, pot) }, "Remove"))),
+      el("p", { class: "goal-amounts" },
+        el("span", { class: "money" }, moneyFormat.format(pot.amount)),
+        pot.targetAmount != null ? ` of ${moneyFormat.format(pot.targetAmount)} · ${pot.percent}%` : ""),
+      bar);
+  });
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Pots"),
+      el("button", { type: "button", disabled: pots.pots.length >= 10, onclick: () => openPotDialog(account) }, "New pot")),
+    el("p", { class: "muted" }, items.length
+      ? `Money in a pot stays in this account and earns interest, but can't be withdrawn or sent until you take it out. ${moneyFormat.format(pots.available)} is free to use.`
+      : "Put money aside for different things, such as a holiday or car repairs. It stays in this account and earns interest."),
+    items.length ? el("ul", { class: "pot-list" }, ...items) : null);
+}
+
+let potAccount = null;
+let potMove = null;
+
+function openPotDialog(account) {
+  potAccount = account;
+  const form = $("pot-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("pot-dialog").showModal();
+}
+
+function openPotMoneyDialog(account, pot, way) {
+  potMove = { account, pot, way };
+  const form = $("pot-money-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  $("pot-money-title").textContent = way === "add" ? `Add to ${pot.name}` : `Take out of ${pot.name}`;
+  $("pot-money-message").textContent = way === "add"
+    ? `${moneyFormat.format(state.pots.available)} of the balance is free to put in this pot.`
+    : `This pot has ${moneyFormat.format(pot.amount)}. What you take out can be used again straight away.`;
+  $("pot-money-dialog").showModal();
+}
+
+function confirmRemovePot(account, pot) {
+  openConfirm(`Remove the ${pot.name} pot?`,
+    Number(pot.amount) > 0
+      ? `The ${moneyFormat.format(pot.amount)} in it stays in the account and can be used again.`
+      : "The pot is empty, so nothing else changes.",
+    async () => {
+      await api(`/api/accounts/${account.id}/pots/${pot.id}`, { method: "DELETE" });
+      toast("Pot removed.");
+      await selectAccount(account.id);
+    }, "Remove");
+}
+
+/* ---------- Fixed deposits ---------- */
+
+/** Money locked away from this account, and a button to lock away more. */
+function fixedDepositsSection(account, data) {
+  if (data === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const items = data.deposits.map((deposit) => {
+    const active = deposit.status === "ACTIVE";
+    const rate = `${Number(deposit.annualRate).toFixed(2)}% a year for ${deposit.months} months`;
+    return el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", { class: "money" }, moneyFormat.format(deposit.principal)),
+        active
+          ? el("button", { type: "button", onclick: () => confirmCloseDeposit(account, deposit) }, "Close early")
+          : el("span", { class: "badge badge-off" }, deposit.status === "MATURED" ? "Paid out" : "Closed early")),
+      el("p", { class: "muted" }, active
+        ? `${rate}. Pays ${moneyFormat.format(deposit.interest)} in interest on ${formatDay(deposit.maturesOn)}.`
+        : `${rate}. Paid out on ${formatDay(deposit.closedOn)} with ${moneyFormat.format(deposit.interest)} in interest.`));
+  });
+  const best = Math.max(...data.terms.map((term) => Number(term.annualRate)));
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Fixed deposits"),
+      el("button", { type: "button", onclick: () => openDepositDialog(account, data) }, "New fixed deposit")),
+    items.length
+      ? el("ul", { class: "pot-list" }, ...items)
+      : el("p", { class: "muted" }, `Lock money away for 3, 6 or 12 months and earn up to ${best.toFixed(2)}% a year. It comes back to this account with its interest.`));
+}
+
+let depositAccount = null;
+
+function openDepositDialog(account, data) {
+  depositAccount = account;
+  const form = $("deposit-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.months.replaceChildren(...data.terms.map((term) =>
+    el("option", { value: term.months }, `${term.months} months at ${Number(term.annualRate).toFixed(2)}% a year`)));
+  $("deposit-message").textContent = `Between ${moneyFormat.format(data.minAmount)} and ${moneyFormat.format(data.maxAmount)}. `
+    + `You can close it early, but then it earns ${Number(data.earlyAnnualRate).toFixed(2)}% a year for the days it was held.`;
+  updateDepositPreview();
+  $("deposit-dialog").showModal();
+}
+
+/** Roughly what it will earn; the exact interest depends on the days in the months. */
+function updateDepositPreview() {
+  const form = $("deposit-form");
+  const amount = form.elements.amount.value.trim().replace(/,/g, "");
+  const term = state.fixedDeposits?.terms.find((one) => String(one.months) === form.elements.months.value);
+  $("deposit-preview").textContent = term && AMOUNT_PATTERN.test(amount) && Number(amount) > 0
+    ? `Earns about ${moneyFormat.format((Number(amount) * Number(term.annualRate) * term.months) / 1200)} in interest.`
+    : "";
+}
+
+function confirmCloseDeposit(account, deposit) {
+  openConfirm("Close this fixed deposit early?",
+    `${moneyFormat.format(deposit.principal)} comes back to the account now with ${moneyFormat.format(deposit.interestIfClosedNow)} in interest. `
+      + `If you wait until ${formatDay(deposit.maturesOn)} it earns ${moneyFormat.format(deposit.interest)}.`,
+    async () => {
+      await api(`/api/accounts/${account.id}/fixed-deposits/${deposit.id}/close`, { method: "POST" });
+      toast("Fixed deposit closed. The money is back in the account.");
+      await selectAccount(account.id);
+    }, "Close early");
 }
 
 let nicknameAccount = null;
@@ -900,6 +1421,36 @@ function confirmRemoveRoundUp(account) {
     }, "Turn off");
 }
 
+/* ---------- Regular payments ---------- */
+
+/**
+ * Payments the account sends again and again to the same place, found from its history, with a way to turn
+ * one into a scheduled payment. Shown only when there are some.
+ */
+function recurringSection(account, recurring) {
+  if (!recurring?.length) return null;
+  const items = recurring.map((found) => {
+    const amounts = Number(found.lowestAmount) === Number(found.highestAmount)
+      ? moneyFormat.format(found.typicalAmount)
+      : `about ${moneyFormat.format(found.typicalAmount)} (${moneyFormat.format(found.lowestAmount)} to ${moneyFormat.format(found.highestAmount)})`;
+    return el("li", { class: "recurring-item" },
+      el("div", {},
+        el("strong", {}, otherAccountText(found.toAccountNumber)),
+        el("p", { class: "muted" },
+          `${amounts} every ${found.every === "WEEK" ? "week" : "month"}, paid ${found.times} times. `
+          + `Last paid ${formatDay(found.lastPaidOn)}, next expected around ${formatDay(found.nextExpectedOn)}.`)),
+      found.scheduled
+        ? el("span", { class: "badge badge-money" }, "Scheduled")
+        : found.every === "MONTH"
+          ? el("button", { type: "button", onclick: () => openScheduledDialog({ account, found }) }, "Schedule it")
+          : null);
+  });
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Regular payments")),
+    el("p", { class: "muted" }, "Found from this account's transfers. Schedule one so it is sent on time without you."),
+    el("ul", { class: "recurring-list" }, ...items));
+}
+
 /** Customers have a daily limit on the transfers they send themselves; staff transfers have none. */
 function allowanceText({ dailyLimit, remainingToday }) {
   const remaining = moneyFormat.format(remainingToday);
@@ -944,10 +1495,11 @@ function accountPanel() {
     transfer.disabled = true;
     try {
       // Sent as a string, because a JSON number could lose cents as a JavaScript double.
-      await api(`/api/accounts/${account.id}/${operation}`, {
-        method: "POST",
-        body: operation === "transfer" ? { toAccountNumber, amount: value } : { amount: value },
-      });
+      if (operation === "transfer") {
+        await sendTransfer(account.id, { toAccountNumber, amount: value });
+      } else {
+        await api(`/api/accounts/${account.id}/${operation}`, { method: "POST", body: { amount: value } });
+      }
       toast({ deposit: "Deposit completed.", withdraw: "Withdrawal completed.", transfer: "Transfer completed." }[operation]);
       await selectAccount(account.id);
       return;
@@ -962,13 +1514,14 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
         el("span", { class: `txn-icon ${isCredit ? "txn-in" : "txn-out"}`, "aria-hidden": "true" }, isCredit ? "↓" : "↑"),
         entryLabel(entry)),
-        entry.category ? categoryChip(account, entry) : null),
+        entry.category ? categoryChip(account, entry) : null,
+        ["TRANSFER_OUT", "TRANSFER_IN"].includes(entry.type) ? receiptButton(account, entry) : null),
       el("td", { class: `right number${isCredit ? " credit" : ""}` },
         `${isCredit ? "+" : "−"}${moneyFormat.format(entry.amount)}`),
       el("td", { class: "right number" }, moneyFormat.format(entry.balanceAfter)));
@@ -983,12 +1536,25 @@ function accountPanel() {
       el("div", { class: "button-row" },
         el("button", { type: "button", onclick: () => openNicknameDialog(account) },
           account.nickname ? "Rename" : "Name this account"),
+        isStaff() ? null : el("button", { type: "button", onclick: () => openQrDialog(account) }, "Get paid by QR"),
         isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null)),
     el("div", { class: `balance-card balance-${account.type.toLowerCase()}` },
       el("p", { class: "balance-label" }, "Balance"),
-      el("p", { class: "balance money" }, moneyFormat.format(account.balance))),
+      el("p", { class: "balance money" }, moneyFormat.format(account.balance)),
+      Number(account.setAside) > 0
+        ? el("p", { class: "balance-label" },
+          `${moneyFormat.format(account.available)} available · ${moneyFormat.format(account.setAside)} in pots`)
+        : null,
+      Number(account.overdraftLimit) > 0
+        ? el("p", { class: "balance-label" },
+          `${moneyFormat.format(account.available)} available, with a ${moneyFormat.format(account.overdraftLimit)} overdraft`)
+        : null),
+    account.type === "CHECKING" ? overdraftSection(account) : null,
     account.type === "SAVINGS" ? el("p", { class: "muted" }, savingsInterestText(account)) : null,
+    jointSection(account),
     account.type === "SAVINGS" ? savingsGoalSection(account, state.goal) : null,
+    account.type === "SAVINGS" ? potsSection(account, state.pots) : null,
+    fixedDepositsSection(account, state.fixedDeposits),
     isStaff()
       ? el("form", {
           class: "money-form",
@@ -1009,6 +1575,7 @@ function accountPanel() {
     budgetSection(account, state.budgets),
     spendingAlertSection(account, state.spendingAlert),
     account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
+    recurringSection(account, state.recurring),
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
     transactionSearchForm(account),
@@ -1039,6 +1606,8 @@ const SEARCH_KINDS = [
   ["CARD_PAYMENT", "Credit card payments", [["type", "CARD_PAYMENT"]]],
   ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
+  ["CASHBACK", "Card cashback", [["type", "CASHBACK"]]],
+  ["FIXED_DEPOSIT", "Fixed deposits", [["type", "FIXED_DEPOSIT_OUT"], ["type", "FIXED_DEPOSIT_IN"]]],
   ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
 ];
 
@@ -1544,6 +2113,40 @@ function accountStatementForm(account) {
           `statement-${account.accountNumber}-${month.value}.pdf`);
       },
     }, el("label", {}, "Month", month), pdfButton, csvButton),
+    error,
+    yearEndStatementForm(account));
+}
+
+/** The whole year in one PDF, for tax and records: each year since the account was opened, newest first. */
+function yearEndStatementForm(account) {
+  const thisYear = new Date().getFullYear();
+  const opened = new Date(account.createdAt).getFullYear();
+  const years = [];
+  for (let year = thisYear; year >= Math.max(opened, thisYear - 6); year--) years.push(year);
+  const year = el("select", { "aria-label": "Year" }, ...years.map((value) =>
+    el("option", { value }, value === thisYear ? `${value} (so far)` : String(value))));
+  // Last year first once it is over, as that is the one people usually want.
+  if (years.includes(thisYear - 1)) year.value = String(thisYear - 1);
+  const error = el("span", { class: "field-error", role: "alert" });
+  const button = el("button", { type: "submit" }, "Download year-end statement");
+  return el("div", {},
+    el("form", {
+      class: "money-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        button.disabled = true;
+        try {
+          await download(`/api/accounts/${account.id}/statement/year?year=${year.value}`,
+            `year-end-statement-${account.accountNumber}-${year.value}.pdf`);
+        } catch (failure) {
+          error.textContent = failure.message;
+        }
+        button.disabled = false;
+      },
+    }, el("label", {}, "Year", year), button),
+    el("p", { class: "muted" }, "Money in and out, interest earned and the balance, for the whole year and month by month."),
     error);
 }
 
@@ -1588,7 +2191,11 @@ async function openHelp(filter = state.help?.filter ?? "WAITING_FOR_BANK", page 
   state.findAccount = false;
   state.audit = null;
   state.loanBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
+  state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   const status = isStaff() && filter !== "ALL" ? `&status=${filter}` : "";
   let requests = { content: [], page: null };
@@ -2056,6 +2663,8 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
   state.audit = null;
   state.help = null;
   state.flagBoard = null;
+  state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   const status = filter === "ALL" ? "" : `&status=${filter}`;
   let loans = { content: [], page: null };
@@ -2089,7 +2698,11 @@ async function openLoanBoard(filter = state.loanBoard?.filter ?? "REQUESTED", pa
 function closeLoanBoard() {
   selectionVersion++;
   state.loanBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.flagBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.detailError = null;
   renderDetail();
 }
@@ -2147,11 +2760,190 @@ const FLAG_STATUS = {
   FRAUD: ["badge-danger", "Fraud"],
 };
 
+/* ---------- Staff dashboard ---------- */
+
+/** The bank at a glance. Accounts, money, loans and cards come from account-service; customers and help from customer-service. */
+async function openDashboard() {
+  state.findAccount = false;
+  state.audit = null;
+  state.help = null;
+  state.loanBoard = null;
+  state.flagBoard = null;
+  state.report = null;
+  const version = ++selectionVersion;
+  let figures = null;
+  let failure = null;
+  const [customers, helpWaiting] = await Promise.all([
+    api("/api/customers?size=1").then((found) => found.page.totalElements).catch(() => null),
+    api("/api/help-requests?status=WAITING_FOR_BANK&size=1").then((found) => found.page.totalElements).catch(() => null),
+  ]);
+  try {
+    figures = await api("/api/dashboard");
+  } catch (error) {
+    failure = error.message;
+  }
+  if (version !== selectionVersion) return;
+  state.dashboard = { figures, customers, helpWaiting, loadedAt: new Date() };
+  state.customer = null;
+  state.account = null;
+  state.loan = null;
+  state.detailError = failure;
+  renderCustomers();
+  renderDetail();
+}
+
+function closeDashboard() {
+  selectionVersion++;
+  state.dashboard = null;
+  state.report = null;
+  state.detailError = null;
+  renderDetail();
+}
+
+/** One figure with what it means. attention marks one that needs someone to act, with a word as well as colour. */
+function statTile(label, value, note = null, attention = null) {
+  return el("div", { class: `stat${attention ? " stat-attention" : ""}` },
+    el("span", { class: "stat-label" }, label),
+    el("strong", { class: "stat-value number" }, value),
+    attention ? el("span", { class: "badge badge-danger" }, attention) : null,
+    note ? el("span", { class: "stat-note muted" }, note) : null);
+}
+
+const count = (value) => (value == null ? "–" : new Intl.NumberFormat().format(value));
+
+function dashboardPanel() {
+  const { figures, customers, helpWaiting, loadedAt } = state.dashboard;
+  const head = el("div", { class: "panel-head" },
+    el("div", {},
+      el("h2", {}, "Dashboard"),
+      el("p", { class: "muted" }, `As of ${dateFormat.format(loadedAt)}.`)),
+    el("div", { class: "button-row" },
+      el("button", { type: "button", onclick: () => openDashboard() }, "Refresh"),
+      el("button", { type: "button", onclick: closeDashboard }, "Close")));
+  if (!figures) return el("div", { class: "panel" }, head);
+  const needsAction = [
+    statTile("Flagged payments to review", count(figures.openFlags), null, figures.openFlags > 0 ? "To review" : null),
+    statTile("Loan requests waiting", count(figures.loanRequestsWaiting), null, figures.loanRequestsWaiting > 0 ? "To decide" : null),
+    statTile("Help requests waiting", count(helpWaiting), null, helpWaiting > 0 ? "To answer" : null),
+    statTile("Overdrawn accounts", count(figures.overdrawnAccounts), `overdrawn by ${moneyFormat.format(figures.overdrawnBy)} in total`),
+  ];
+  const held = [
+    statTile("Customers", count(customers), `${count(figures.customersWithAccounts)} with accounts`),
+    statTile("Accounts", count(figures.accounts), `${count(figures.newAccountsThisMonth)} opened this month · ${count(figures.jointAccounts)} joint`),
+    statTile("In checking accounts", moneyFormat.format(figures.heldInChecking)),
+    statTile("In savings accounts", moneyFormat.format(figures.heldInSavings), `${moneyFormat.format(figures.setAsideInPots)} of it in pots`),
+    statTile("Locked in fixed deposits", moneyFormat.format(figures.heldInFixedDeposits ?? 0), "not counted in the accounts"),
+    statTile("Lent in loans", moneyFormat.format(figures.loansOutstanding), `${count(figures.activeLoans)} active loans still to repay`),
+    statTile("Owed on cards", moneyFormat.format(figures.owedOnCards), `${count(figures.activeCards)} open cards`),
+  ];
+  const rows = [...figures.lastDays].reverse().map((day) => el("tr", {},
+    el("td", {}, formatDay(day.day)),
+    el("td", { class: "right number" }, moneyFormat.format(day.moneyIn)),
+    el("td", { class: "right number" }, moneyFormat.format(day.moneyOut)),
+    el("td", { class: "right number" }, count(day.customerTransfers))));
+  return el("div", { class: "panel" },
+    head,
+    el("h3", {}, "Needs looking at"),
+    el("div", { class: "stat-grid" }, ...needsAction),
+    el("h3", { class: "spaced-top" }, "Held, lent and owed"),
+    el("div", { class: "stat-grid" }, ...held),
+    el("h3", { class: "spaced-top" }, "The last 14 days"),
+    el("p", { class: "muted" }, "Money in and out over all accounts, newest day first. Money moved between two accounts here counts on both sides."),
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { scope: "col" }, "Day"),
+        el("th", { scope: "col", class: "right" }, "Money in"),
+        el("th", { scope: "col", class: "right" }, "Money out"),
+        el("th", { scope: "col", class: "right" }, "Transfers sent by customers"))),
+      el("tbody", {}, ...rows))));
+}
+
+/* ---------- Interest and fee report ---------- */
+
+async function openReport(year = state.report?.year ?? new Date().getFullYear()) {
+  state.findAccount = false;
+  state.audit = null;
+  state.help = null;
+  state.loanBoard = null;
+  state.flagBoard = null;
+  state.dashboard = null;
+  const version = ++selectionVersion;
+  let data = null;
+  let failure = null;
+  try {
+    data = await api(`/api/reports/interest-and-fees?year=${year}`);
+  } catch (error) {
+    failure = error.message;
+  }
+  if (version !== selectionVersion) return;
+  state.report = { year, data };
+  state.customer = null;
+  state.account = null;
+  state.loan = null;
+  state.detailError = failure;
+  renderCustomers();
+  renderDetail();
+}
+
+function closeReport() {
+  selectionVersion++;
+  state.report = null;
+  state.detailError = null;
+  renderDetail();
+}
+
+function reportPanel() {
+  const { year, data } = state.report;
+  const thisYear = new Date().getFullYear();
+  const years = [];
+  for (let option = thisYear; option >= thisYear - 9; option--) years.push(option);
+  const picker = el("select", { "aria-label": "Year" }, ...years.map((value) =>
+    el("option", { value, selected: value === year ? "" : null }, value === thisYear ? `${value} (so far)` : String(value))));
+  picker.addEventListener("change", () => openReport(Number(picker.value)));
+  const csv = el("button", { type: "button" }, "Download CSV");
+  csv.addEventListener("click", async () => {
+    csv.disabled = true;
+    try {
+      await download(`/api/reports/interest-and-fees.csv?year=${year}`, `interest-and-fees-${year}.csv`, "text/csv");
+    } catch (failure) {
+      toast(failure.message, "error");
+    }
+    csv.disabled = false;
+  });
+  const money = (value) => el("td", { class: "right number" }, moneyFormat.format(value));
+  const row = (month, label, total = false) => el("tr", { class: total ? "total-row" : null },
+    el(total ? "th" : "td", total ? { scope: "row" } : {}, label),
+    money(month.savingsInterestPaid), money(month.overdraftInterest), money(month.loanInterest),
+    money(month.cardInterest), money(month.earned), money(month.net));
+  return el("div", { class: "panel" },
+    el("div", { class: "panel-head" },
+      el("div", {},
+        el("h2", {}, "Interest and fees"),
+        el("p", { class: "muted" }, "Interest the bank paid on savings, and took on overdrafts, loans and credit cards. Net is what it took less what it paid.")),
+      el("div", { class: "button-row" }, el("label", {}, "Year ", picker), csv,
+        el("button", { type: "button", onclick: closeReport }, "Close"))),
+    data
+      ? el("div", { class: "table-wrap" }, el("table", {},
+          el("thead", {}, el("tr", {},
+            el("th", { scope: "col" }, "Month"),
+            el("th", { scope: "col", class: "right" }, "Savings interest paid"),
+            el("th", { scope: "col", class: "right" }, "Overdraft interest"),
+            el("th", { scope: "col", class: "right" }, "Loan interest"),
+            el("th", { scope: "col", class: "right" }, "Card interest"),
+            el("th", { scope: "col", class: "right" }, "Taken in"),
+            el("th", { scope: "col", class: "right" }, "Net"))),
+          el("tbody", {}, ...data.months.map((month) => row(month, monthLabel(month.month, "long")))),
+          el("tfoot", {}, row(data.total, `Total ${year}`, true))))
+      : null);
+}
+
 async function openFlagBoard(filter = state.flagBoard?.filter ?? "OPEN", page = 0) {
   state.findAccount = false;
   state.audit = null;
   state.help = null;
   state.loanBoard = null;
+  state.dashboard = null;
+  state.report = null;
   const version = ++selectionVersion;
   const status = filter === "ALL" ? "" : `&status=${filter}`;
   let flags = { content: [], page: null };
@@ -2174,6 +2966,8 @@ async function openFlagBoard(filter = state.flagBoard?.filter ?? "OPEN", page = 
 function closeFlagBoard() {
   selectionVersion++;
   state.flagBoard = null;
+  state.dashboard = null;
+  state.report = null;
   state.detailError = null;
   renderDetail();
 }
@@ -2260,17 +3054,19 @@ async function fetchCards(customerId) {
 async function selectCard(id, page = 0) {
   const version = ++selectionVersion;
   try {
-    const [card, transactions, statements, replacements] = await Promise.all([
+    const [card, transactions, statements, replacements, cashback] = await Promise.all([
       api(`/api/cards/${id}`),
       api(`/api/cards/${id}/transactions?page=${page}&size=${CARD_PAGE_SIZE}`),
       api(`/api/cards/${id}/statements?size=12`).then((result) => result.content, () => []),
       api(`/api/cards/${id}/replacements`).catch(() => []),
+      api(`/api/cards/${id}/cashback`).catch(() => null),
     ]);
     if (version !== selectionVersion) return;
     state.card = card;
     state.cardTransactions = transactions;
     state.cardStatements = statements;
     state.cardReplacements = replacements;
+    state.cashback = cashback; // null: it could not be loaded
     state.account = null;
     state.loan = null;
     state.cards = state.cards.map((existing) => (existing.id === card.id ? card : existing));
@@ -2674,7 +3470,11 @@ function scheduledSection() {
   ];
 }
 
-function openScheduledDialog() {
+/**
+ * prefill is { account, found } when a regular payment is being turned into a scheduled one. Used as a click
+ * handler too, so anything without found (such as the click event) means an empty form.
+ */
+function openScheduledDialog(prefill = null) {
   const form = $("scheduled-form");
   form.reset();
   showFormError(form, null);
@@ -2683,6 +3483,13 @@ function openScheduledDialog() {
     el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber} (${moneyFormat.format(account.balance)})`)));
   const picker = payeePicker(form.elements.toAccountNumber);
   $("scheduled-payee").replaceChildren(...(picker ? [picker] : []));
+  if (prefill?.found) {
+    const { account, found } = prefill;
+    form.elements.fromAccountId.value = String(account.id);
+    form.elements.toAccountNumber.value = found.toAccountNumber;
+    form.elements.amount.value = found.typicalAmount;
+    form.elements.dayOfMonth.value = String(Math.min(28, Number(found.lastPaidOn.slice(8, 10))));
+  }
   $("scheduled-dialog-message").textContent =
     "Sent every month on the day you choose, counting towards the daily transfer limit. If there isn't enough money it is tried again for three days, then that month is skipped.";
   $("scheduled-dialog").showModal();
@@ -2763,6 +3570,7 @@ function cardPanel() {
       loanFact("Spending limit", el("span", { class: "money" }, moneyFormat.format(card.creditLimit))),
       loanFact("Owed", el("span", { class: "money" }, moneyFormat.format(card.owed))),
       loanFact("Available", el("span", { class: "money" }, moneyFormat.format(card.available)))),
+    cashbackSection(card, state.cashback),
     open && owes ? cardPaymentForm(card) : null,
     isStaff() && card.status === "ACTIVE" ? cardPurchaseForm(card) : null,
     isStaff() && open ? cardLimitForm(card) : null,
@@ -2772,6 +3580,41 @@ function cardPanel() {
     el("h3", { class: "spaced-top" }, "Card activity"),
     cardTransactionTable(cardTransactions),
     pager(cardTransactions.page, (next) => selectCard(card.id, next)));
+}
+
+/** What the card has earned back, and the account it is paid into. */
+function cashbackSection(card, cashback) {
+  if (!cashback) return null; // Could not be loaded; the rest of the page still works.
+  const rate = Number(cashback.percent);
+  const waiting = Number(cashback.waiting) > 0;
+  if (rate <= 0 && !waiting && Number(cashback.paidTotal) <= 0) return null;
+  const own = state.accounts.filter((account) => account.customerId === card.customerId);
+  let picker = null;
+  if (card.status !== "CLOSED" && own.length) {
+    const select = el("select", { name: "cashbackAccount" },
+      ...own.map((account) => el("option", { value: account.id }, `${accountName(account)} ${account.accountNumber}`)));
+    select.value = String(cashback.accountId);
+    select.addEventListener("change", async () => {
+      select.disabled = true;
+      try {
+        state.cashback = await api(`/api/cards/${card.id}/cashback`, { method: "PUT", body: { accountId: Number(select.value) } });
+        toast("Cashback will be paid into that account.");
+      } catch (error) {
+        toast(error.message, "error");
+      }
+      if (state.card?.id === card.id) renderDetail();
+    });
+    picker = el("label", {}, "Pay it into", select);
+  }
+  return el("div", { class: "goal" },
+    el("h3", {}, "Cashback"),
+    el("p", { class: "goal-amounts" },
+      el("span", { class: "money" }, moneyFormat.format(cashback.waiting)), " earned, not paid yet"),
+    el("p", { class: "muted" },
+      `${rate > 0 ? `This card earns ${rate}% back on purchases. ` : ""}Each month's cashback is paid on the 1st of the next month`
+      + `${waiting && !cashback.accountNumber ? ", once there is an account to pay it into" : ""}. `
+      + `Paid so far: ${moneyFormat.format(cashback.paidTotal)}.`),
+    picker);
 }
 
 /** Runs one of the card's actions, showing a failure under its form. */
@@ -3162,6 +4005,7 @@ async function showApp(user) {
     await loadCustomers();
   } else {
     await selectCustomer(user.customerId);
+    openPayLinkDialog();
   }
 }
 
@@ -3383,7 +4227,11 @@ $("home").onclick = async (event) => {
     state.audit = null;
     state.help = null;
     state.loanBoard = null;
+    state.dashboard = null;
+    state.report = null;
     state.flagBoard = null;
+    state.dashboard = null;
+    state.report = null;
     closeCustomer();
   } else {
     // Fetched again, so balances are up to date.
@@ -3696,6 +4544,94 @@ $("round-up-form").onsubmit = (event) => {
       body: { savingsAccountId: Number(form.elements.savingsAccountId.value), roundTo: Number(form.elements.roundTo.value) },
     });
     toast("Round-ups saved.");
+    await selectAccount(account.id);
+  });
+};
+
+$("holder-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = holderAccount;
+  submitDialog($("holder-dialog"), form, async () => {
+    const email = form.elements.email.value.trim();
+    const found = await api(`/api/customers?email=${encodeURIComponent(email)}`);
+    const customer = found.content[0];
+    if (!customer) throw new ApiError("No customer has that email.", 404, { email: "No customer has that email." });
+    await api(`/api/accounts/${account.id}/holders`, { method: "POST", body: { customerId: customer.id } });
+    toast(`${customer.firstName} ${customer.lastName} now holds this account too.`);
+    await selectAccount(account.id);
+  });
+};
+
+$("qr-form").elements.amount.addEventListener("input", updateQr);
+$("qr-form").onsubmit = (event) => event.preventDefault();
+
+$("qr-copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("qr-link").value);
+    toast("Link copied. Send it to the person paying you.");
+  } catch {
+    $("qr-link").select(); // Copying isn't allowed here; selected, so it can be copied by hand.
+  }
+};
+
+$("pay-link-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const to = payingLink.accountNumber;
+  submitDialog($("pay-link-dialog"), form, async () => {
+    const from = Number(form.elements.fromAccountId.value);
+    // As a string, so no cents are lost on the way.
+    await sendTransfer(from, { toAccountNumber: to, amount: form.elements.amount.value.trim().replace(/,/g, "") });
+    toast(`Paid ${moneyFormat.format(form.elements.amount.value.trim().replace(/,/g, ""))} to ${to}.`);
+    await selectCustomer(state.customer.id);
+    await selectAccount(from);
+  });
+};
+
+$("pot-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = potAccount;
+  submitDialog($("pot-dialog"), form, async () => {
+    const target = form.elements.targetAmount.value.trim().replace(/,/g, "");
+    await api(`/api/accounts/${account.id}/pots`, {
+      method: "POST",
+      body: { name: form.elements.name.value.trim(), targetAmount: target || null },
+    });
+    toast("Pot made. Add money to it whenever you like.");
+    await selectAccount(account.id);
+  });
+};
+
+$("deposit-form").oninput = updateDepositPreview;
+
+$("deposit-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = depositAccount;
+  submitDialog($("deposit-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/fixed-deposits`, {
+      method: "POST",
+      // As a string, so no cents are lost on the way.
+      body: { amount: form.elements.amount.value.trim().replace(/,/g, ""), months: Number(form.elements.months.value) },
+    });
+    toast("Fixed deposit opened.");
+    await selectAccount(account.id);
+  });
+};
+
+$("pot-money-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const { account, pot, way } = potMove;
+  submitDialog($("pot-money-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/pots/${pot.id}/${way}`, {
+      method: "POST",
+      // As a string, so no cents are lost on the way.
+      body: { amount: form.elements.amount.value.trim().replace(/,/g, "") },
+    });
+    toast(way === "add" ? `Added to ${pot.name}.` : `Taken out of ${pot.name}.`);
     await selectAccount(account.id);
   });
 };

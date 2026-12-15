@@ -36,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class CardController {
 
     private final CardService cards;
+    private final CardCashback cashback;
 
     /** Staff only. */
     @PostMapping
@@ -115,6 +116,19 @@ public class CardController {
     @GetMapping("/{id}/replacements")
     public List<CardDtos.ReplacementResponse> replacements(Authentication caller, @PathVariable Long id) {
         return cards.replacements(caller, id);
+    }
+
+    /** What the card has earned in cashback, and where and when it is paid. */
+    @GetMapping("/{id}/cashback")
+    public CardCashback.View cashback(Authentication caller, @PathVariable Long id) {
+        return cashback.view(caller, id);
+    }
+
+    /** Picks the account cashback is paid into. Customers and staff. */
+    @PutMapping("/{id}/cashback")
+    public CardCashback.View payCashbackInto(Authentication caller, @PathVariable Long id,
+            @Valid @RequestBody CardCashback.PayInto request) {
+        return cashback.payInto(caller, id, request.accountId());
     }
 
     /** Staff only. */

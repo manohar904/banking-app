@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Banking status</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="status.js" defer></script>
+</head>
+<body class="status-page">
+  <main class="panel status-panel">
+    <p><a href="/">Back to the bank</a></p>
+    <h1>Is the bank working?</h1>
+    <p id="status-overall" class="status-overall" role="status">Checking…</p>
+    <p id="status-checked" class="muted"></p>
+    <ul id="status-parts" class="status-parts"></ul>
+    <p class="muted status-legend">
+      Each bar is one day (UTC), oldest on the left:
+      <span class="status-key status-day-good"></span> working all day
+      <span class="status-key status-day-some"></span> down for part of the day
+      <span class="status-key status-day-bad"></span> down for much of the day
+      <span class="status-key status-day-none"></span> no checks
+    </p>
+    <p class="muted">Checked every minute. This page shows only whether each part is working, never anyone's details.</p>
+  </main>
+</body>
+</html>

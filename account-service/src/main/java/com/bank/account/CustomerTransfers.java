@@ -2,16 +2,20 @@ package com.bank.account;
 
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.TransferAllowanceResponse;
+import com.bank.account.dto.TransferRequest;
 import com.bank.account.flag.PaymentFlags;
+import com.bank.common.ResourceNotFoundException;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Transfers a customer sends themselves. Each customer may send up to a daily limit, counted over
@@ -29,16 +33,23 @@ public class CustomerTransfers {
     private final AccountRepository accountRepository;
     /** Unusual transfers are flagged for staff; nothing is stopped. */
     private final PaymentFlags paymentFlags;
+    /** Large transfers need an emailed code. */
+    private final TransferConfirmations confirmations;
+    /** New payees can only be sent a little at first. */
+    private final NewPayeeCoolingOff coolingOff;
     private final BigDecimal dailyLimit;
     private final Clock clock;
 
     CustomerTransfers(AccountService accountService, RetiredCustomers customerLock, JdbcTemplate jdbc,
-            AccountRepository accountRepository, PaymentFlags paymentFlags,
+            AccountRepository accountRepository, PaymentFlags paymentFlags, TransferConfirmations confirmations,
+            NewPayeeCoolingOff coolingOff,
             @Value("${bank.transfers.customer-daily-limit}") BigDecimal dailyLimit,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.accountService = accountService;
         this.accountRepository = accountRepository;
         this.paymentFlags = paymentFlags;
+        this.confirmations = confirmations;
+        this.coolingOff = coolingOff;
         this.customerLock = customerLock;
         this.jdbc = jdbc;
         this.dailyLimit = dailyLimit;
@@ -60,15 +71,57 @@ public class CustomerTransfers {
                     : "This is more than you can send today. Your daily limit is " + dailyLimit.toPlainString()
                             + ", and you can still send " + remaining.toPlainString() + " today.");
         }
-        AccountResponse sent = accountService.transfer(fromAccountId, toAccountNumber, amount, true);
+        AccountResponse sent = accountService.transfer(fromAccountId, toAccountNumber, amount, customerId);
         paymentFlags.transferSent(customerId, accountRepository.findById(fromAccountId).orElseThrow(), toAccountNumber, amount);
         return sent;
     }
 
+    /**
+     * A transfer the customer sends from the app. A large one to someone else needs the code emailed to them:
+     * without it, nothing is sent and the answer says a code is on its way (428). The limit, the balance and the
+     * destination are checked first, so a code is only sent for a transfer that could go through.
+     */
+    @Transactional(noRollbackFor = {TransferCodeRequiredException.class, WrongTransferCodeException.class})
+    public AccountResponse sendFromApp(Long customerId, Long fromAccountId, TransferRequest request) {
+        coolingOff.check(customerId, request.toAccountNumber(), request.amount());
+        if (confirmations.needed(customerId, request.toAccountNumber(), request.amount())) {
+            if (request.confirmationId() == null || request.code() == null) {
+                checkBeforeSendingACode(customerId, fromAccountId, request);
+                throw confirmations.start(customerId, fromAccountId, request.toAccountNumber(), request.amount());
+            }
+            confirmations.use(customerId, fromAccountId, request.toAccountNumber(), request.amount(),
+                    request.confirmationId(), request.code());
+        }
+        return transfer(customerId, fromAccountId, request.toAccountNumber(), request.amount());
+    }
+
+    private void checkBeforeSendingACode(Long customerId, Long fromAccountId, TransferRequest request) {
+        BigDecimal remaining = remainingToday(customerId);
+        if (request.amount().compareTo(remaining) > 0) {
+            throw new TransferLimitExceededException("This is more than you can send today. Your daily limit is "
+                    + dailyLimit.toPlainString() + ", and you can still send " + remaining.toPlainString() + " today.");
+        }
+        Account from = accountRepository.findById(fromAccountId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account " + fromAccountId + " not found."));
+        if (from.available().compareTo(request.amount()) < 0) {
+            from.withdraw(request.amount()); // throws, with the usual message; nothing is saved
+        }
+        Account to = accountRepository.findByAccountNumber(request.toAccountNumber())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "No account has the number " + request.toAccountNumber() + "."));
+        if (to.getId().equals(fromAccountId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An account cannot transfer to itself.");
+        }
+    }
+
+    /**
+     * How much may still be sent today. customerId is whose limit: the signed-in customer, who on a joint
+     * account may not be the owner, or null for the account's owner (when staff ask).
+     */
     @Transactional(readOnly = true)
-    public TransferAllowanceResponse allowance(Long accountId) {
-        Long customerId = accountService.get(accountId).customerId();
-        BigDecimal sent = sentToday(customerId);
+    public TransferAllowanceResponse allowance(Long accountId, Long customerId) {
+        Long whose = customerId != null ? customerId : accountService.get(accountId).customerId();
+        BigDecimal sent = sentToday(whose);
         return new TransferAllowanceResponse(dailyLimit, sent, dailyLimit.subtract(sent).max(BigDecimal.ZERO));
     }
 
@@ -76,12 +129,18 @@ public class CustomerTransfers {
         return dailyLimit.subtract(sentToday(customerId)).max(BigDecimal.ZERO);
     }
 
+    /**
+     * Transfers the customer sent themselves today, from their own accounts and joint accounts they hold. Older
+     * entries have no sender recorded; they were all sent by the account's owner.
+     */
     private BigDecimal sentToday(Long customerId) {
         Instant startOfDay = LocalDate.now(clock).atStartOfDay(clock.getZone()).toInstant();
         return jdbc.queryForObject("""
                 select coalesce(sum(t.amount), 0) from account_transactions t
                 join accounts a on a.id = t.account_id
-                where a.customer_id = ? and t.type = 'TRANSFER_OUT' and t.by_customer and t.created_at >= ?
-                """, BigDecimal.class, customerId, java.sql.Timestamp.from(startOfDay));
+                where (a.customer_id = ? or a.id in (select account_id from account_holders where customer_id = ?))
+                  and coalesce(t.sent_by_customer_id, a.customer_id) = ?
+                  and t.type = 'TRANSFER_OUT' and t.by_customer and t.created_at >= ?
+                """, BigDecimal.class, customerId, customerId, customerId, java.sql.Timestamp.from(startOfDay));
     }
 }

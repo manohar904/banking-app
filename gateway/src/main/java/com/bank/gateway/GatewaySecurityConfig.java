@@ -41,7 +41,9 @@ public class GatewaySecurityConfig {
                 // which is asked again after a failure, so each failed sign-in would be checked twice.
                 .authenticationManager(new ProviderManager(authService))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers("/", "/index.html", "/app.js", "/styles.css", "/favicon.ico", "/error")
+                        .requestMatchers("/", "/index.html", "/app.js", "/styles.css", "/favicon.ico", "/error",
+                                // The public status page, for when something seems wrong; it only says up or down.
+                                "/status.html", "/status.js", "/status.json")
                         .permitAll()
                         // The services fetch this to check the gateway's tokens. Public keys are safe to show.
                         .requestMatchers(HttpMethod.GET, InternalTokens.PUBLIC_KEYS_PATH).permitAll()

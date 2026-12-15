@@ -494,6 +494,34 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void theMonthlySummaryListsEachAccountAndFollowsTheTransactionEmailsSetting() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String summary = "{\"type\":\"MONTHLY_SUMMARY\",\"data\":{\"customerId\":" + customer
+                + ",\"month\":\"2026-11\",\"moneyIn\":2500.00,\"moneyOut\":1834.55,\"accounts\":["
+                + "{\"accountEnding\":\"2277\",\"type\":\"CHECKING\",\"moneyIn\":2500.00,\"moneyOut\":1734.55,"
+                + "\"closingBalance\":1265.45},"
+                + "{\"accountEnding\":\"9012\",\"type\":\"SAVINGS\",\"moneyIn\":0,\"moneyOut\":100.00,"
+                + "\"closingBalance\":4000.00}]}}";
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\"," + summary.substring(1));
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Your summary for November 2026");
+            assertThat(message.getText())
+                    .contains("Checking account ending 2277: in 2,500.00, out 1,734.55, balance at the end of the month 1,265.45")
+                    .contains("Savings account ending 9012: in 0.00, out 100.00, balance at the end of the month 4,000.00")
+                    .contains("In total: 2,500.00 in and 1,834.55 out.");
+        });
+
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\"," + summary.substring(1));
+        transactionEmails.sendPending();
+        assertThat(emailsTo(email)).hasSize(1);
+    }
+
+    @Test
     void aSignInFromANewDeviceIsEmailedEvenWithTransactionEmailsTurnedOff() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);
@@ -849,6 +877,140 @@ class CustomerApiIntegrationTest {
 
     private static MockHttpServletRequestBuilder as(String token, MockHttpServletRequestBuilder request) {
         return request.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+    }
+
+    @Test
+    void aTransferCodeIsEmailedStraightAwayOnlyWhenAnotherServiceAsks() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String body = "{\"code\": \"482913\", \"amount\": 800.00, \"toAccountNumber\": \"123456789012\", \"minutes\": 10}";
+
+        mockMvc.perform(asStaff(post("/internal/customers/{id}/transfer-codes", customer))
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mockMvc.perform(as(tokens.forThisService(), post("/internal/customers/{id}/transfer-codes", customer))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sentTo").value(email.charAt(0) + "***@example.com"));
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Your code to send 800.00: 482913");
+            assertThat(message.getText()).contains("to the account ending 9012").contains("It works once, for 10 minutes");
+        });
+        assertThat(jdbc.queryForObject("select count(*) from notifications where customer_id = ?", Integer.class,
+                customer)).as("not a notification").isZero();
+    }
+
+    @Test
+    void overdraftsAndTheirInterestAreExplained() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"OVERDRAFT_LIMIT_SET\","
+                + "\"data\":{\"customerId\":" + customer + ",\"overdraftLimit\":500.00,\"accountEnding\":\"2277\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"OVERDRAFT_INTEREST_CHARGED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":3.21,\"balanceAfter\":-153.21,"
+                + "\"accountEnding\":\"2277\"}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "Your account ending 2277 now has an overdraft of 500.00",
+                "Overdraft interest of 3.21 taken from your account ending 2277");
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("New balance: -153.21"));
+    }
+
+    @Test
+    void fixedDepositsAreExplainedWhenOpenedAndPaidOut() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"FIXED_DEPOSIT_OPENED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":1000.00,\"balanceAfter\":50.00,"
+                + "\"accountEnding\":\"2277\",\"maturesOn\":\"2027-06-16\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"FIXED_DEPOSIT_PAID_OUT\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":1002.00,\"principal\":1000.00,"
+                + "\"interest\":2.00,\"early\":true,\"balanceAfter\":1052.00,\"accountEnding\":\"2277\"}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).hasSize(2)
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject()).isEqualTo("Fixed deposit of 1,000.00 opened from your account ending 2277");
+                    assertThat(message.getText()).contains("paid back with its interest on 2027-06-16");
+                })
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject())
+                            .isEqualTo("Fixed deposit paid out: 1,002.00 into your account ending 2277");
+                    assertThat(message.getText()).contains("You put in 1,000.00 and earned 2.00 in interest, at the lower"
+                            + " rate for closing it early.").contains("New balance: 1,052.00");
+                });
+    }
+
+    @Test
+    void cashbackPaidInIsEmailed() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"CASHBACK_PAID\","
+                + "\"data\":{\"customerId\":" + customer + ",\"amount\":1.53,\"balanceAfter\":101.53,"
+                + "\"accountEnding\":\"2277\"}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("Card cashback of 1.53 paid into your account ending 2277");
+            assertThat(message.getText()).contains("New balance: 101.53");
+        });
+    }
+
+    @Test
+    void staffKeepNotesAboutACustomerThatTheCustomerNeverSees() throws Exception {
+        long customer = createCustomer();
+        String note = "{\"text\": \" Called about a lost card. \", \"pinned\": false}";
+
+        mockMvc.perform(as(gateway.forUser(1L, "CUSTOMER", customer), get("/api/customers/{id}/notes", customer)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(as(gateway.forUser(1L, "CUSTOMER", customer), post("/api/customers/{id}/notes", customer))
+                .contentType(MediaType.APPLICATION_JSON).content(note)).andExpect(status().isForbidden());
+
+        String first = mockMvc.perform(as(gateway.forUser(5L, "STAFF", null), post("/api/customers/{id}/notes", customer))
+                        .contentType(MediaType.APPLICATION_JSON).content(note))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].text").value("Called about a lost card."))
+                .andExpect(jsonPath("$[0].authorUserId").value(5))
+                .andReturn().getResponse().getContentAsString();
+        long firstId = ((Number) JsonPath.read(first, "$[0].id")).longValue();
+        mockMvc.perform(asStaff(post("/api/customers/{id}/notes", customer)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"text\": \"Prefers email.\", \"pinned\": false}"))
+                .andExpect(jsonPath("$[0].text").value("Prefers email."));
+        mockMvc.perform(asStaff(put("/api/customers/{id}/notes/{note}/pinned", customer, firstId).param("pinned", "true")))
+                .andExpect(jsonPath("$[0].id").value(firstId))
+                .andExpect(jsonPath("$[0].pinned").value(true));
+        mockMvc.perform(asStaff(post("/api/customers/{id}/notes", customer)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\": \"  \"}")).andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("select count(*) from audit_log where action = 'CUSTOMER_NOTE_ADDED' and details like ?",
+                Integer.class, "%lost card%")).as("the text stays out of the audit log").isZero();
+
+        mockMvc.perform(asStaff(delete("/api/customers/{id}/notes/{note}", customer, firstId)))
+                .andExpect(jsonPath("$.length()").value(1));
+        mockMvc.perform(asStaff(delete("/api/customers/{id}/notes/{note}", customer, firstId)))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(asStaff(get("/api/customers/{id}/notes", 987654321L))).andExpect(status().isNotFound());
+
+        mockMvc.perform(asStaff(delete("/api/customers/{id}", customer))).andExpect(status().isNoContent());
+        assertThat(jdbc.queryForObject("select count(*) from customer_notes where customer_id = ?", Integer.class,
+                customer)).isZero();
+    }
+
+    @Test
+    void staffFindACustomerByEmailIgnoringCase() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        mockMvc.perform(asStaff(get("/api/customers").param("email", " " + email.toUpperCase() + " ")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(customer));
+        mockMvc.perform(asStaff(get("/api/customers").param("email", "nobody-" + email)))
+                .andExpect(jsonPath("$.page.totalElements").value(0));
     }
 
     private long createCustomer() throws Exception {

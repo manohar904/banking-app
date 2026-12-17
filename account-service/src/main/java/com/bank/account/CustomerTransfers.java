@@ -37,13 +37,13 @@ public class CustomerTransfers {
     private final TransferConfirmations confirmations;
     /** New payees can only be sent a little at first. */
     private final NewPayeeCoolingOff coolingOff;
-    private final BigDecimal dailyLimit;
+    /** Each customer's daily limit: the bank's, unless staff or the customer changed it. */
+    private final TransferLimits limits;
     private final Clock clock;
 
     CustomerTransfers(AccountService accountService, RetiredCustomers customerLock, JdbcTemplate jdbc,
             AccountRepository accountRepository, PaymentFlags paymentFlags, TransferConfirmations confirmations,
-            NewPayeeCoolingOff coolingOff,
-            @Value("${bank.transfers.customer-daily-limit}") BigDecimal dailyLimit,
+            NewPayeeCoolingOff coolingOff, TransferLimits limits,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.accountService = accountService;
         this.accountRepository = accountRepository;
@@ -52,7 +52,7 @@ public class CustomerTransfers {
         this.coolingOff = coolingOff;
         this.customerLock = customerLock;
         this.jdbc = jdbc;
-        this.dailyLimit = dailyLimit;
+        this.limits = limits;
         this.clock = Clock.system(timeZone);
     }
 
@@ -63,7 +63,8 @@ public class CustomerTransfers {
      */
     public AccountResponse transfer(Long customerId, Long fromAccountId, String toAccountNumber, BigDecimal amount) {
         customerLock.lock(customerId);
-        BigDecimal remaining = remainingToday(customerId);
+        BigDecimal dailyLimit = limits.today(customerId);
+        BigDecimal remaining = dailyLimit.subtract(sentToday(customerId)).max(BigDecimal.ZERO);
         if (amount.compareTo(remaining) > 0) {
             throw new TransferLimitExceededException(remaining.signum() == 0
                     ? "You have reached today's transfer limit of " + dailyLimit.toPlainString()
@@ -96,7 +97,8 @@ public class CustomerTransfers {
     }
 
     private void checkBeforeSendingACode(Long customerId, Long fromAccountId, TransferRequest request) {
-        BigDecimal remaining = remainingToday(customerId);
+        BigDecimal dailyLimit = limits.today(customerId);
+        BigDecimal remaining = dailyLimit.subtract(sentToday(customerId)).max(BigDecimal.ZERO);
         if (request.amount().compareTo(remaining) > 0) {
             throw new TransferLimitExceededException("This is more than you can send today. Your daily limit is "
                     + dailyLimit.toPlainString() + ", and you can still send " + remaining.toPlainString() + " today.");
@@ -122,11 +124,8 @@ public class CustomerTransfers {
     public TransferAllowanceResponse allowance(Long accountId, Long customerId) {
         Long whose = customerId != null ? customerId : accountService.get(accountId).customerId();
         BigDecimal sent = sentToday(whose);
+        BigDecimal dailyLimit = limits.today(whose);
         return new TransferAllowanceResponse(dailyLimit, sent, dailyLimit.subtract(sent).max(BigDecimal.ZERO));
-    }
-
-    private BigDecimal remainingToday(Long customerId) {
-        return dailyLimit.subtract(sentToday(customerId)).max(BigDecimal.ZERO);
     }
 
     /**

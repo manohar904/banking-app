@@ -37,6 +37,12 @@ final class TransactionMessages {
     /** Published by account-service on the first of each month: last month in short, for each customer. */
     static final String MONTHLY_SUMMARY = "MONTHLY_SUMMARY";
 
+    /**
+     * Published by account-service when a customer's daily transfer limit is changed, by staff or by the customer.
+     * Always sent: a higher limit the customer did not ask for may be someone else getting ready to empty the account.
+     */
+    static final String TRANSFER_LIMIT = "TRANSFER_LIMIT_CHANGED";
+
     /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
     static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
 
@@ -94,6 +100,9 @@ final class TransactionMessages {
         }
         if (type.equals("OVERDRAFT_LIMIT_SET")) {
             return overdraftLimit(event, data);
+        }
+        if (type.equals(TRANSFER_LIMIT)) {
+            return transferLimit(event, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -290,6 +299,27 @@ final class TransactionMessages {
                 removed ? "The balance can no longer go below zero.\n"
                         : "The balance can go down to minus this amount. Interest is charged monthly on each day's"
                                 + " overdrawn balance; the rate is on the account's page.\n");
+    }
+
+    /** The customer's daily transfer limit was changed, by staff or by themselves. */
+    private static Message transferLimit(JsonNode event, JsonNode data) {
+        if (!data.has("customerId") || !data.path("dailyLimit").isNumber() || !data.path("usualLimit").isNumber()) {
+            return null;
+        }
+        String limit = money(data.path("dailyLimit"));
+        String usual = money(data.path("usualLimit"));
+        String title = switch (data.path("change").asString("")) {
+            case "TODAY_ONLY" -> "Your daily transfer limit is " + limit + " for today";
+            case "OWN_LIMIT" -> "You lowered your daily transfer limit to " + limit;
+            case "BANK_LIMIT", "OWN_LIMIT_REMOVED" -> "Your daily transfer limit is back to " + limit;
+            default -> "Your daily transfer limit is now " + limit;
+        };
+        String who = "STAFF".equals(event.path("actorRole").asString(""))
+                ? "This was changed by bank staff.\n" : "You changed this in the app.\n";
+        String tomorrow = "TODAY_ONLY".equals(data.path("change").asString(""))
+                ? "From tomorrow it is " + usual + " again.\n" : "";
+        return new Message(event.path("eventId").asString(), TRANSFER_LIMIT, data.path("customerId").asLong(), title,
+                "This is the most you can send by transfer yourself in one day.\n" + tomorrow + who);
     }
 
     /** A category budget nearly used up, or passed, this month. */

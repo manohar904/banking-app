@@ -920,6 +920,29 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aChangedTransferLimitIsAlwaysEmailedAndSaysWhoChangedIt() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"TRANSFER_LIMIT_CHANGED\","
+                + "\"actorRole\":\"STAFF\",\"data\":{\"customerId\":" + customer + ",\"change\":\"TODAY_ONLY\","
+                + "\"dailyLimit\":5000.00,\"usualLimit\":1000.00}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"TRANSFER_LIMIT_CHANGED\","
+                + "\"actorRole\":\"CUSTOMER\",\"data\":{\"customerId\":" + customer + ",\"change\":\"OWN_LIMIT\","
+                + "\"dailyLimit\":200.00,\"usualLimit\":200.00}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "Your daily transfer limit is 5,000.00 for today",
+                "You lowered your daily transfer limit to 200.00");
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("From tomorrow it is 1,000.00 again.").contains("This was changed by bank staff."));
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("You changed this in the app."));
+    }
+
+    @Test
     void fixedDepositsAreExplainedWhenOpenedAndPaidOut() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

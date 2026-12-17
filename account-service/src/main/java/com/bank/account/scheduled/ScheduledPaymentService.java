@@ -3,6 +3,7 @@ package com.bank.account.scheduled;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.CustomerTransfers;
+import com.bank.account.TransferLimits;
 import com.bank.account.scheduled.ScheduledPaymentDtos.ScheduledPaymentResponse;
 import com.bank.account.scheduled.ScheduledPaymentDtos.SetUp;
 import com.bank.common.ConflictException;
@@ -42,20 +43,19 @@ public class ScheduledPaymentService {
     private final AccountRepository accounts;
     private final CustomerTransfers transfers;
     private final DomainEvents events;
-    private final BigDecimal dailyLimit;
+    private final TransferLimits limits;
     private final int giveUpAfterDays;
     private final Clock clock;
 
     ScheduledPaymentService(ScheduledPaymentRepository payments, AccountRepository accounts,
-            CustomerTransfers transfers, DomainEvents events,
-            @Value("${bank.transfers.customer-daily-limit}") BigDecimal dailyLimit,
+            CustomerTransfers transfers, DomainEvents events, TransferLimits limits,
             @Value("${bank.scheduled-payments.give-up-after-days}") int giveUpAfterDays,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.payments = payments;
         this.accounts = accounts;
         this.transfers = transfers;
         this.events = events;
-        this.dailyLimit = dailyLimit;
+        this.limits = limits;
         this.giveUpAfterDays = giveUpAfterDays;
         this.clock = Clock.system(timeZone);
     }
@@ -89,11 +89,13 @@ public class ScheduledPaymentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An account cannot pay itself.");
         }
         BigDecimal amount = request.amount().setScale(2);
+        Long customerId = from.getCustomerId();
+        // The customer's usual limit: a higher one for today only doesn't last to the payment's later days.
+        BigDecimal dailyLimit = limits.limits(customerId).usualLimit();
         if (amount.compareTo(dailyLimit) > 0) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
                     "A scheduled payment can be at most the daily transfer limit of " + dailyLimit.toPlainString() + ".");
         }
-        Long customerId = from.getCustomerId();
         if (payments.countByCustomerIdAndStatus(customerId, ScheduledPayment.Status.ACTIVE) >= MAX_ACTIVE_PER_CUSTOMER) {
             throw new ConflictException("A customer can have at most " + MAX_ACTIVE_PER_CUSTOMER
                     + " scheduled payments. Cancel one first.");

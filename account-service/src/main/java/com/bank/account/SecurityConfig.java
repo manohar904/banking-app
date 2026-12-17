@@ -87,6 +87,10 @@ class SecurityConfig {
                 // that a customer only touches their own.
                 .requestMatchers(HttpMethod.GET, "/api/payees").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.POST, "/api/payees").hasAnyRole(ServiceSecurity.PEOPLE)
-                .requestMatchers(HttpMethod.DELETE, "/api/payees/*").hasAnyRole(ServiceSecurity.PEOPLE));
+                .requestMatchers(HttpMethod.DELETE, "/api/payees/*").hasAnyRole(ServiceSecurity.PEOPLE)
+                // Daily transfer limits: both read them; staff set a customer's, a customer only lowers their own.
+                .requestMatchers(HttpMethod.GET, "/api/transfer-limit").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers("/api/transfer-limit/own").hasRole("CUSTOMER")
+                .requestMatchers("/api/transfer-limit").hasRole("STAFF"));
     }
 }

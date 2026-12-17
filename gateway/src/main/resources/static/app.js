@@ -69,7 +69,7 @@ const MONEY_FIELDS = new Set(["balance", "amount", "balanceAfter", "dailyLimit",
   "interest", "remainingAfter", "minAmount", "maxAmount", "creditLimit", "owed", "available", "owedAfter",
   "targetAmount", "remaining", "perMonth", "typicalAmount", "lowestAmount", "highestAmount", "setAside", "overdraftLimit",
   "savingsInterestPaid", "overdraftInterest", "loanInterest", "cardInterest", "earned", "net", "waiting", "paidTotal",
-  "interestIfClosedNow"]);
+  "interestIfClosedNow", "usualLimit", "bankLimit", "staffLimit", "todayLimit", "ownLimit", "maxLimit"]);
 
 /**
  * Keeps money as the digits the server sent. As a JavaScript number, a large balance
@@ -377,6 +377,9 @@ async function selectAccount(id, transactionPage = 0) {
     state.pots = pots; // the same, and for accounts other than savings
     state.fixedDeposits = fixedDeposits; // undefined: could not be loaded
     state.holderNames = isStaff() ? await holderNames(account) : {};
+    // Whose limit: the account's owner for staff, the signed-in customer (maybe a joint holder) otherwise.
+    state.transferLimit = await api(isStaff() ? `/api/transfer-limit?customerId=${account.customerId}` : "/api/transfer-limit")
+      .catch(() => undefined);
     if (version !== selectionVersion) return;
     state.loan = null;
     state.card = null;
@@ -1478,6 +1481,105 @@ function allowanceText({ dailyLimit, remainingToday }) {
     : `You have used today's transfer limit of ${limit}. You can send more tomorrow.`;
 }
 
+/* ---------- Daily transfer limit ---------- */
+
+/** What makes up the limit, in words. limits is from /api/transfer-limit. */
+function transferLimitText(limits) {
+  const money = (value) => moneyFormat.format(value);
+  const staff = isStaff();
+  const parts = [];
+  if (limits.todayLimit != null) {
+    parts.push(staff
+      ? `Raised to ${money(limits.todayLimit)} for today only. From tomorrow it is ${money(limits.usualLimit)} again.`
+      : `The bank raised your limit to ${money(limits.todayLimit)} for today. From tomorrow it is ${money(limits.usualLimit)} again.`);
+  } else {
+    parts.push(staff
+      ? `This customer can send up to ${money(limits.dailyLimit)} a day themselves.`
+      : `You can send up to ${money(limits.dailyLimit)} a day yourself.`);
+  }
+  if (limits.staffLimit != null) {
+    parts.push(`The bank's usual limit is ${money(limits.bankLimit)}; ${staff ? "staff gave this customer" : "you have"} ${money(limits.staffLimit)}.`);
+  }
+  if (limits.ownLimit != null) {
+    parts.push(staff
+      ? `The customer lowered their own limit to ${money(limits.ownLimit)}. Only they can remove that.`
+      : `You lowered your own limit to ${money(limits.ownLimit)}.`);
+  }
+  return parts.join(" ");
+}
+
+/**
+ * A customer's daily transfer limit. Staff set it for good or for today only, or put it back to the bank's; a customer
+ * can lower their own, but only the bank can raise it. Every change is emailed to the customer.
+ */
+function transferLimitSection(account, limits) {
+  if (limits === undefined) return null;
+  const input = el("input", { name: "limit", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", "aria-label": "Daily transfer limit" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const save = el("button", { type: "submit" }, isStaff() ? "Save limit" : "Lower my limit");
+  const todayOnly = el("input", { type: "checkbox", name: "todayOnly" });
+  const change = async (request, done) => {
+    error.textContent = "";
+    try {
+      await request;
+      toast(done);
+      await selectAccount(account.id);
+      return true;
+    } catch (failure) {
+      error.textContent = failure.fieldErrors.limit ?? failure.message;
+      return false;
+    }
+  };
+  const form = el("form", {
+    class: "money-form",
+    novalidate: "",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const value = input.value.trim().replace(/,/g, "");
+      if (!AMOUNT_PATTERN.test(value)) {
+        error.textContent = "Enter an amount, with at most 2 decimals.";
+        return;
+      }
+      save.disabled = true;
+      const done = isStaff()
+        ? await change(api("/api/transfer-limit", { method: "PUT", body: { customerId: account.customerId, limit: value, todayOnly: todayOnly.checked } }),
+          todayOnly.checked ? `Limit set to ${moneyFormat.format(value)} for today. The customer has been emailed.`
+            : `Limit set to ${moneyFormat.format(value)}. The customer has been emailed.`)
+        : await change(api("/api/transfer-limit/own", { method: "PUT", body: { limit: value } }),
+          `Your daily limit is now ${moneyFormat.format(value)}.`);
+      if (!done) save.disabled = false;
+    },
+  }, el("label", {}, isStaff() ? "New daily limit" : "Lower my daily limit to", input),
+    isStaff() ? el("label", { class: "checkbox-row" }, todayOnly, "For today only") : null,
+    save);
+  const reset = isStaff()
+    ? (limits.staffLimit != null || limits.todayLimit != null
+      ? el("button", {
+        type: "button",
+        onclick: () => change(api(`/api/transfer-limit?customerId=${account.customerId}`, { method: "DELETE" }),
+          `Back to the bank's limit of ${moneyFormat.format(limits.bankLimit)}. The customer has been emailed.`),
+      }, "Back to the bank's limit")
+      : null)
+    : (limits.ownLimit != null
+      ? el("button", {
+        type: "button",
+        onclick: () => change(api("/api/transfer-limit/own", { method: "DELETE" }), "Your lower limit was removed."),
+      }, "Remove my lower limit")
+      : null);
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Daily transfer limit"),
+      limits.todayLimit != null ? el("span", { class: "badge badge-off" }, "Today only") : null),
+    el("p", { class: "muted" }, transferLimitText(limits)),
+    isStaff()
+      ? el("p", { class: "muted" }, `Up to ${moneyFormat.format(limits.maxLimit)}. The customer is emailed about every change. Transfers made by staff have no limit.`)
+      : el("p", { class: "muted" }, limits.ownLimit != null
+        ? `Remove your lower limit to go back to ${moneyFormat.format(limits.staffLimit ?? limits.bankLimit)}. To go higher, ask the bank through Help.`
+        : "To raise it, ask the bank through Help."),
+    form,
+    reset ? el("div", { class: "button-row" }, reset) : null,
+    error);
+}
+
 function accountPanel() {
   const { account, transactions, allowance } = state;
   const amount = el("input", {
@@ -1589,6 +1691,7 @@ function accountPanel() {
           el("label", {}, "Amount", amount), transfer),
     amountError,
     allowance ? el("p", { class: "muted allowance" }, allowanceText(allowance)) : null,
+    transferLimitSection(account, state.transferLimit),
     spendingSummary(state.summary),
     categorySection(account, state.categories),
     budgetSection(account, state.budgets),

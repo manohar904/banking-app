@@ -4,6 +4,7 @@ import com.bank.auth.dto.TwoStepRequests.Code;
 import com.bank.auth.dto.TwoStepRequests.Status;
 import com.bank.auth.dto.TwoStepRequests.TurnOff;
 import com.bank.common.events.DomainEvents;
+import com.bank.common.idempotency.IdempotencyFilter;
 import com.bank.common.security.Callers;
 import jakarta.validation.Valid;
 import java.util.Map;
@@ -57,6 +58,8 @@ public class TwoStepController {
         try {
             codes.checkFor(user.getId(), SignInCodes.Purpose.TURN_ON, request.code());
         } catch (ResponseStatusException e) {
+            // The wrong try was counted (or the used-up code removed): keep that, or codes could be guessed.
+            IdempotencyFilter.keepChangesOnFailure();
             // A 401 would tell the app the session had ended. The person is signed in; the code is wrong.
             if (e.getStatusCode().isSameCodeAs(HttpStatus.UNAUTHORIZED)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getReason());

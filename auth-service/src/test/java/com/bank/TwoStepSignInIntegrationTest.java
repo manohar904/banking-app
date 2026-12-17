@@ -177,6 +177,32 @@ class TwoStepSignInIntegrationTest {
         assertThat(twoStepOn(email)).isFalse();
     }
 
+    /** The web page sends an Idempotency-Key, whose filter undoes the changes behind a failure answer. */
+    @Test
+    void wrongCodesWhenTurningItOnCountEvenWithAnIdempotencyKey() throws Exception {
+        long customer = newCustomerId();
+        String email = newLogin(customer);
+        mockMvc.perform(asCustomer(email, customer, post("/api/auth/two-step/start"))).andExpect(status().isAccepted());
+        String code = lastCodeTo(email);
+
+        for (int i = 1; i < 5; i++) { // 5 tries in all (SignInCodes.MAX_TRIES)
+            mockMvc.perform(asCustomer(email, customer, post("/api/auth/two-step/confirm"))
+                            .header("Idempotency-Key", "wrong-" + i)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"code\": \"" + wrong(code) + "\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        // The last try used the code up, so even the right one no longer works.
+        mockMvc.perform(asCustomer(email, customer, post("/api/auth/two-step/confirm"))
+                        .header("Idempotency-Key", "wrong-last")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"code\": \"" + wrong(code) + "\"}"))
+                .andExpect(status().isGone());
+        mockMvc.perform(asCustomer(email, customer, post("/api/auth/two-step/confirm"))
+                        .header("Idempotency-Key", "right")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"code\": \"" + code + "\"}"))
+                .andExpect(status().isGone());
+        assertThat(twoStepOn(email)).isFalse();
+    }
+
     @Test
     void staffSettingThePasswordOrChangingTheEmailTurnsItOff() throws Exception {
         long customer = newCustomerId();

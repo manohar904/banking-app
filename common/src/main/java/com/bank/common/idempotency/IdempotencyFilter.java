@@ -31,6 +31,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.ContentCachingResponseWrapper;
 
@@ -43,7 +45,8 @@ import org.springframework.web.util.ContentCachingResponseWrapper;
  *   <li>The key is claimed before the work starts. A repeat sent while the first is still running
  *       waits for it on the database row, then gets its answer.</li>
  *   <li>Only successful answers are stored. A failure changed nothing, so the same key can be tried
- *       again, for example after a 409 or once the customer has enough money.</li>
+ *       again, for example after a 409 or once the customer has enough money. The exception is a request
+ *       that called {@link #keepChangesOnFailure()}: its changes are kept, but its answer still isn't.</li>
  *   <li>Keys belong to the caller and are kept for 24 hours. Reusing one for a different request
  *       is refused with a 422.</li>
  * </ul>
@@ -61,8 +64,24 @@ public class IdempotencyFilter extends OncePerRequestFilter {
     private static final Set<String> WRITES = Set.of("POST", "PUT", "PATCH", "DELETE");
     private static final List<String> STORED_HEADERS = List.of(HttpHeaders.CONTENT_TYPE, HttpHeaders.LOCATION);
 
+    /** Set on the request by {@link #keepChangesOnFailure()}. */
+    private static final String KEEP_CHANGES = IdempotencyFilter.class.getName() + ".keepChangesOnFailure";
+
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+
+    /**
+     * For a request whose failure answer still records something that has to last: a code that was emailed (the
+     * answer says a code is needed), or a wrong try at one (which must count, or codes could be guessed). Normally
+     * this filter undoes everything behind a failure answer; after this call it keeps the changes instead. The answer
+     * is still not stored, so the same key can be sent again. Does nothing outside a request.
+     */
+    public static void keepChangesOnFailure() {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes != null) {
+            attributes.setAttribute(KEEP_CHANGES, Boolean.TRUE, RequestAttributes.SCOPE_REQUEST);
+        }
+    }
 
     public IdempotencyFilter(JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
@@ -108,6 +127,11 @@ public class IdempotencyFilter extends OncePerRequestFilter {
                 }
                 run(chain, cachedRequest, wrapped);
                 if (wrapped.getStatus() >= 400) {
+                    if (Boolean.TRUE.equals(cachedRequest.getAttribute(KEEP_CHANGES)) && !status.isRollbackOnly()) {
+                        // Keep what the request recorded, but free the key: a failure answer is never replayed.
+                        jdbc.update("delete from idempotency_keys where caller = ? and idem_key = ?", caller, key);
+                        return Outcome.FAILED;
+                    }
                     status.setRollbackOnly();
                     return Outcome.FAILED;
                 }

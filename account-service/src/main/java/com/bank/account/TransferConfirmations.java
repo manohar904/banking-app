@@ -1,6 +1,7 @@
 package com.bank.account;
 
 import com.bank.common.events.DomainEvents;
+import com.bank.common.idempotency.IdempotencyFilter;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -89,6 +90,8 @@ public class TransferConfirmations {
         String sentTo = customerService.sendTransferCode(customerId, code, amount, toAccountNumber, MINUTES);
         // For the audit log; the code stays out.
         events.record("TRANSFER_CODE_SENT", fromAccountId, Map.of("customerId", customerId, "amount", amount));
+        // The answer is a 428, but the code was emailed: it has to be kept, or it could never be used.
+        IdempotencyFilter.keepChangesOnFailure();
         return new TransferCodeRequiredException(id, sentTo, MINUTES);
     }
 
@@ -124,6 +127,7 @@ public class TransferConfirmations {
                 ((String) row.get("code_hash")).getBytes(StandardCharsets.US_ASCII))) {
             // The caller's transaction commits on this exception, so the try stays counted.
             jdbc.update("update transfer_confirmations set attempts = attempts + 1 where id = ?", id);
+            IdempotencyFilter.keepChangesOnFailure();
             int left = MAX_ATTEMPTS - attempts - 1;
             throw new WrongTransferCodeException(left > 0
                     ? "That code isn't right. You can try " + left + " more " + (left == 1 ? "time." : "times.")

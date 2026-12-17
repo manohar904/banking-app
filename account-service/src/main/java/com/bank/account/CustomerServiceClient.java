@@ -22,9 +22,12 @@ public class CustomerServiceClient {
     }
 
     private final RestClient client;
+    /** For calls that wait on an email being sent: Gmail often takes longer than the usual 5 seconds. */
+    private final RestClient emailingClient;
 
     CustomerServiceClient(InternalClients clients, @Value("${bank.services.customer-url}") String baseUrl) {
         this.client = clients.to(baseUrl);
+        this.emailingClient = clients.to(baseUrl, InternalClients.SENDS_EMAIL_TIMEOUT);
     }
 
     public void requireExists(Long customerId) {
@@ -42,7 +45,7 @@ public class CustomerServiceClient {
     public String sendTransferCode(Long customerId, String code, BigDecimal amount, String toAccountNumber,
             int minutes) {
         try {
-            SentTo sent = client.post().uri("/internal/customers/{id}/transfer-codes", customerId)
+            SentTo sent = emailingClient.post().uri("/internal/customers/{id}/transfer-codes", customerId)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .body(Map.of("code", code, "amount", amount, "toAccountNumber", toAccountNumber, "minutes", minutes))
                     .retrieve().body(SentTo.class);

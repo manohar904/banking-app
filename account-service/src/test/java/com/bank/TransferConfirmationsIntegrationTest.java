@@ -89,6 +89,57 @@ class TransferConfirmationsIntegrationTest extends BankApiTest {
         verify(customerService, never()).sendTransferCode(any(), any(), any(), any(), anyInt());
     }
 
+    /**
+     * The web page sends every write with an Idempotency-Key, whose filter undoes the changes behind a failure answer.
+     * The code behind the 428 and a wrong try behind a 422 still have to be kept.
+     */
+    @Test
+    void withIdempotencyKeysTheEmailedCodeAndWrongTriesAreKept() throws Exception {
+        long customer = newCustomerId();
+        long from = createAccount(customer, "CHECKING");
+        String to = numberOf(createAccount(newCustomerId(), "CHECKING"));
+        deposit(from, "3000.00");
+        AtomicReference<String> emailed = new AtomicReference<>();
+        when(customerService.sendTransferCode(eq(customer), anyString(), any(BigDecimal.class), eq(to), anyInt()))
+                .thenAnswer(call -> {
+                    emailed.set(call.getArgument(1));
+                    return "a***@example.com";
+                });
+
+        String asked = mockMvc.perform(transfer(customer, from, to, "800.00").header("Idempotency-Key", "ask-1"))
+                .andExpect(status().isPreconditionRequired())
+                .andReturn().getResponse().getContentAsString();
+        String id = JsonPath.read(asked, "$.confirmationId");
+        assertThat(jdbc.queryForObject("select count(*) from idempotency_keys where idem_key = 'ask-1'", Integer.class))
+                .as("a failure answer is not stored for replay").isZero();
+
+        String wrong = emailed.get().equals("000000") ? "111111" : "000000";
+        mockMvc.perform(confirmed(customer, from, to, "800.00", id, wrong).header("Idempotency-Key", "try-1"))
+                .andExpect(status().isUnprocessableContent());
+        assertThat(jdbc.queryForObject("select attempts from transfer_confirmations where id = ?::uuid", Integer.class,
+                id)).as("the wrong try counts").isEqualTo(1);
+
+        mockMvc.perform(confirmed(customer, from, to, "800.00", id, emailed.get()).header("Idempotency-Key", "try-2"))
+                .andExpect(status().isOk());
+        assertThat(balance(from)).isEqualByComparingTo("2200.00");
+    }
+
+    @Test
+    void withAnIdempotencyKeyAFailedTransferStillChangesNothing() throws Exception {
+        long customer = newCustomerId();
+        long from = createAccount(customer, "CHECKING");
+        String to = numberOf(createAccount(newCustomerId(), "CHECKING"));
+        deposit(from, "3000.00");
+        mockMvc.perform(transfer(customer, from, to, "800.00").header("Idempotency-Key", "ask-2"))
+                .andExpect(status().isPreconditionRequired());
+
+        // A code that doesn't exist: nothing is kept, as before.
+        mockMvc.perform(confirmed(customer, from, to, "800.00", java.util.UUID.randomUUID().toString(), "123456")
+                        .header("Idempotency-Key", "try-3"))
+                .andExpect(status().isUnprocessableContent());
+        assertThat(balance(from)).isEqualByComparingTo("3000.00");
+    }
+
     private MockHttpServletRequestBuilder confirmed(long customer, long from, String to, String amount, String id,
             String code) {
         return asCustomer(customer, org.springframework.test.web.servlet.request.MockMvcRequestBuilders

@@ -46,6 +46,8 @@ bank:
   transfers:
     # The most a customer may send by transfer in one day, over all their accounts. Staff have no limit.
     customer-daily-limit: ${CUSTOMER_DAILY_TRANSFER_LIMIT:1000.00}
+    # The highest daily limit staff can give one customer, for good or for one day.
+    customer-daily-limit-max: ${CUSTOMER_DAILY_TRANSFER_LIMIT_MAX:50000.00}
     # The day starts at midnight here.
     time-zone: ${TRANSFER_LIMIT_TIMEZONE:UTC}
     # A transfer a customer sends of this much or more, to an account that is not theirs, needs a code emailed

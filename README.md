@@ -153,6 +153,17 @@ much is left. Transfers staff make have no limit and do not count towards it.
 `GET /api/accounts/{id}/transfer-allowance` shows the limit, what the owner has sent today and what is left.
 Two transfers sent at the same moment are counted one after the other, so they can't together pass the limit.
 
+**Each customer can have their own limit.** Under **Daily transfer limit** on an account's page, staff give the
+account's owner a different limit, for good or **for today only** (it ends at midnight, then the usual one is back),
+up to `CUSTOMER_DAILY_TRANSFER_LIMIT_MAX` (50000.00), or put them back on the bank's. A customer can lower their own
+limit there, and remove that again, but never raise it: someone who got into their account can't either. A limit for
+today only replaces the customer's own lower one for that day, as it is set when they ask for it. A scheduled payment
+can be at most the usual limit, not today's. Every change is a `TRANSFER_LIMIT_CHANGED` event: it is in the audit log
+and is always emailed to the customer, saying whether staff or they made it. The API is `/api/transfer-limit` in
+`account-service` (migration V35): `GET` (`customerId=` for staff), staff `PUT` with
+`{"customerId", "limit", "todayOnly"}` and `DELETE ?customerId=`, and the customer's own `PUT /own {"limit"}` and
+`DELETE /own`.
+
 **Large transfers need a code.** A transfer a customer sends of 500.00 or more (`TRANSFER_CONFIRM_ABOVE`; 0 turns
 this off) to an account that isn't theirs needs a 6-digit code emailed to them, so someone who got hold of their
 password would also need their email. The first try sends nothing: it is answered `428` with `confirmationId`,

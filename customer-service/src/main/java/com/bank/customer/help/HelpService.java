@@ -18,10 +18,12 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Customers ask the bank something; staff answer. A customer only ever sees their own questions:
@@ -42,19 +44,30 @@ public class HelpService {
     private final DomainEvents events;
     private final Clock clock = Clock.systemUTC();
 
-    public HelpRequestDetail open(Authentication caller, String subject, String message) {
-        Long customerId = Callers.customerIdOf(caller);
+    /**
+     * A customer asks the bank something, or staff write to a customer first (customerId: whom). Only customers have a
+     * limit on open conversations: staff may need to reach someone who already has several.
+     */
+    public HelpRequestDetail open(Authentication caller, String subject, String message, Long toCustomerId) {
+        boolean byBank = Callers.isStaff(caller);
+        Long customerId = byBank ? toCustomerId : Callers.customerIdOf(caller);
+        if (customerId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Say which customer to write to: customerId.");
+        }
         // Locked, so two questions sent at the same moment can't both pass the limit.
         Customer customer = customers.findForUpdate(customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Customer " + customerId + " not found."));
-        if (requests.countByCustomerIdAndStatusNot(customerId, HelpStatus.CLOSED) >= MAX_OPEN_PER_CUSTOMER) {
+        if (!byBank && requests.countByCustomerIdAndStatusNot(customerId, HelpStatus.CLOSED) >= MAX_OPEN_PER_CUSTOMER) {
             throw new ConflictException("You already have " + MAX_OPEN_PER_CUSTOMER
                     + " open questions. Please wait for an answer, or close one you no longer need.");
         }
         Instant now = clock.instant();
-        HelpRequest request = requests.saveAndFlush(new HelpRequest(customerId, subject.strip(), now));
-        messages.saveAndFlush(new HelpMessage(request.getId(), false, userIdOf(caller), message.strip(), now));
-        events.record("HELP_REQUEST_OPENED", auditId(request.getId()), Map.of("customerId", customerId));
+        HelpRequest request = new HelpRequest(customerId, subject.strip(), byBank, now);
+        request.messageSent(byBank, now);
+        request = requests.saveAndFlush(request);
+        messages.saveAndFlush(new HelpMessage(request.getId(), byBank, userIdOf(caller), message.strip(), now));
+        events.record("HELP_REQUEST_OPENED", auditId(request.getId()),
+                Map.of("customerId", customerId, "fromBank", byBank));
         return detail(caller, request, customer);
     }
 
@@ -62,13 +75,25 @@ public class HelpService {
     public Page<HelpRequestSummary> list(Authentication caller, Set<HelpStatus> statuses, Pageable pageable) {
         if (!Callers.isStaff(caller)) {
             return requests.findByCustomerId(Callers.customerIdOf(caller), pageable)
-                    .map(request -> HelpRequestSummary.from(request, null));
+                    .map(request -> HelpRequestSummary.from(request, null, false));
         }
         Page<HelpRequest> page = requests.findByStatusIn(
                 statuses.isEmpty() ? EnumSet.allOf(HelpStatus.class) : statuses, pageable);
         Map<Long, Customer> owners = customers.findAllById(page.map(HelpRequest::getCustomerId).toSet()).stream()
                 .collect(Collectors.toMap(Customer::getId, Function.identity()));
-        return page.map(request -> HelpRequestSummary.from(request, owners.get(request.getCustomerId())));
+        return page.map(request -> HelpRequestSummary.from(request, owners.get(request.getCustomerId()), true));
+    }
+
+    /** How many conversations have something the caller's side hasn't read: their own for a customer, all for staff. */
+    @Transactional(readOnly = true)
+    public long unread(Authentication caller) {
+        return Callers.isStaff(caller) ? requests.countUnreadByBank()
+                : requests.countUnreadByCustomer(Callers.customerIdOf(caller));
+    }
+
+    /** The caller's side has now read everything in it. For staff, that is all staff. */
+    public void markRead(Authentication caller, Long id) {
+        findForUpdate(caller, id).readBy(Callers.isStaff(caller), clock.instant());
     }
 
     @Transactional(readOnly = true)
@@ -87,7 +112,9 @@ public class HelpService {
         Instant now = clock.instant();
         messages.saveAndFlush(new HelpMessage(id, fromBank, userIdOf(caller), message.strip(), now));
         request.messageSent(fromBank, now);
-        events.record("HELP_MESSAGE_SENT", auditId(id), Map.of("fromBank", fromBank));
+        // Who it is to, so the customer can be told of a reply; never what was written.
+        events.record("HELP_MESSAGE_SENT", auditId(id),
+                Map.of("fromBank", fromBank, "customerId", request.getCustomerId()));
         return detail(caller, request, null);
     }
 
@@ -95,7 +122,7 @@ public class HelpService {
     public HelpRequestDetail close(Authentication caller, Long id) {
         HelpRequest request = findForUpdate(caller, id);
         if (request.getStatus() != HelpStatus.CLOSED) {
-            request.close(clock.instant());
+            request.close(Callers.isStaff(caller), clock.instant());
             events.record("HELP_REQUEST_CLOSED", auditId(id), Map.of());
         }
         return detail(caller, request, null);

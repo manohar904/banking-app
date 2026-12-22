@@ -443,7 +443,11 @@ function welcomePanel() {
       el("button", { type: "button", class: "welcome-tile tile-audit", onclick: () => openAuditLog() },
         el("strong", {}, "Audit log"), el("span", {}, "See who changed what, and when.")),
       el("button", { type: "button", class: "welcome-tile tile-help", onclick: () => openHelp() },
-        el("strong", {}, "Help requests"), el("span", {}, "Answer customers' questions.")),
+        el("strong", {}, "Help requests",
+          state.helpUnread > 0 ? el("span", { class: "count-badge" }, state.helpUnread > 99 ? "99+" : String(state.helpUnread)) : null),
+        el("span", {}, state.helpUnread > 0
+          ? `${state.helpUnread} with new messages from customers.`
+          : "Answer customers' questions and write to them.")),
       el("button", { type: "button", class: "welcome-tile tile-flags", onclick: () => openFlagBoard() },
         el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual.")),
       el("button", { type: "button", class: "welcome-tile tile-disputes", onclick: () => openDisputeBoard() },
@@ -658,6 +662,7 @@ function customerPanel() {
         el("button", { type: "button", onclick: closeCustomer }, "Close")) : null),
     transactionEmailsRow(customer),
     notesSection(customer),
+    messageCustomerSection(customer),
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Accounts"),
       isStaff() ? el("button", { type: "button", onclick: openAccountDialog }, "New account") : null),
@@ -692,6 +697,15 @@ async function changeNotes(customerId, request, message) {
   state.notes = fresh ?? { list, actors: state.notes?.actors ?? {} };
   toast(message);
   renderDetail();
+}
+
+/** Staff write to the customer first, for example about a flagged payment. It goes in their Help. */
+function messageCustomerSection(customer) {
+  if (!isStaff()) return null;
+  return el("details", { class: "goal" },
+    el("summary", {}, "Send a message"),
+    el("p", { class: "muted" }, `It appears in ${customer.firstName}'s Help in the app, and they are emailed that they have a message. The email never contains the message itself.`),
+    askForm(customer.id));
 }
 
 function notesSection(customer) {
@@ -2283,10 +2297,10 @@ const HELP_FILTERS = {
 };
 
 /** The same question reads differently for each side: "waiting" means waiting for the bank. */
-function helpStatusBadge(status) {
+function helpStatusBadge(status, openedByBank = false) {
   const text = {
     WAITING_FOR_BANK: isStaff() ? "Needs an answer" : "Waiting for the bank",
-    ANSWERED: "Answered",
+    ANSWERED: isStaff() ? "Waiting for the customer" : openedByBank ? "From the bank" : "Answered",
     CLOSED: "Closed",
   }[status];
   const kind = { WAITING_FOR_BANK: "badge-security", ANSWERED: "badge-money", CLOSED: "badge-off" }[status];
@@ -2331,6 +2345,8 @@ async function openHelp(filter = state.help?.filter ?? "WAITING_FOR_BANK", page 
   }
   if (version !== selectionVersion) return;
   state.help = { filter, page, requests, request: null };
+  await refreshHelpUnread();
+  if (version !== selectionVersion) return;
   if (isStaff()) {
     state.customer = null;
     state.account = null;
@@ -2347,6 +2363,8 @@ async function openHelpRequest(id) {
     if (version !== selectionVersion || !state.help) return;
     state.help.request = request;
     state.detailError = null;
+    // Read now: the count on the Help button or tile goes down.
+    api(`/api/help-requests/${id}/read`, { method: "POST" }).then(refreshHelpUnread).catch(() => {});
   } catch (error) {
     state.detailError = error.message;
   }
@@ -2380,10 +2398,12 @@ function helpOverviewPanel() {
           isStaff() ? request.customerName ?? `Customer ${request.customerId}` : null,
           `last activity ${dateFormat.format(new Date(request.updatedAt))}`,
         ].filter(Boolean).join(" · "))),
-      helpStatusBadge(request.status))));
+      el("span", { class: "button-row" },
+        request.unread ? el("span", { class: "badge badge-security" }, "New") : null,
+        helpStatusBadge(request.status, request.openedByBank)))));
   const list = items.length
     ? el("ul", { class: "help-list" }, ...items)
-    : el("p", { class: "empty" }, isStaff() ? "No questions here." : "You haven't asked us anything yet.");
+    : el("p", { class: "empty" }, isStaff() ? "No questions here." : "No messages with the bank yet.");
   const pages = pager(requests.page, (next) => openHelp(filter, next));
 
   if (isStaff()) {
@@ -2395,7 +2415,7 @@ function helpOverviewPanel() {
       el("div", { class: "panel-head" },
         el("div", {},
           el("h2", {}, "Help requests"),
-          el("p", { class: "muted" }, "Customers' questions, most recent activity first.")),
+          el("p", { class: "muted" }, "Conversations with customers, most recent activity first. To write to a customer first, open their page.")),
         el("button", { type: "button", onclick: closeHelp }, "Close")),
       el("label", { class: "help-filter" }, "Show", select),
       list,
@@ -2412,33 +2432,34 @@ function helpOverviewPanel() {
     el("div", { class: "faq" }, ...FAQ.map(([question, answer]) =>
       el("details", {}, el("summary", {}, question), el("p", {}, answer)))),
     el("h3", { class: "spaced-top" }, "Ask us a question"),
-    el("p", { class: "muted" }, "We answer here, and you'll see our reply on this page. Never send us your password."),
+    el("p", { class: "muted" }, "We answer here, and email you when we do. Never send us your password."),
     askForm(),
-    el("h3", { class: "spaced-top" }, "Your questions"),
+    el("h3", { class: "spaced-top" }, "Your messages"),
     list,
     pages);
 }
 
-function askForm() {
+/** A customer asks the bank; with customerId, staff write to that customer first. */
+function askForm(customerId = null) {
   const subject = el("input", { name: "subject", maxlength: "120", autocomplete: "off" });
   const subjectError = el("span", { class: "field-error" });
   const message = el("textarea", { name: "message", maxlength: "2000", rows: "4" });
   const messageError = el("span", { class: "field-error" });
   const formError = el("p", { class: "form-error", role: "alert", hidden: "" });
-  const send = el("button", { type: "submit", class: "primary" }, "Send question");
+  const send = el("button", { type: "submit", class: "primary" }, customerId ? "Send message" : "Send question");
 
   const submit = async () => {
     subjectError.textContent = subject.value.trim() ? "" : "Say what it is about.";
-    messageError.textContent = message.value.trim() ? "" : "Write your question.";
+    messageError.textContent = message.value.trim() ? "" : customerId ? "Write your message." : "Write your question.";
     formError.hidden = true;
     if (subjectError.textContent || messageError.textContent) return;
     send.disabled = true;
     try {
       const created = await api("/api/help-requests", {
         method: "POST",
-        body: { subject: subject.value.trim(), message: message.value.trim() },
+        body: { subject: subject.value.trim(), message: message.value.trim(), customerId: customerId ?? undefined },
       });
-      toast("Question sent. We'll answer here.");
+      toast(customerId ? "Message sent. The customer has been emailed that they have a message." : "Question sent. We'll answer here.");
       await openHelp();
       await openHelpRequest(created.id);
       return;
@@ -2456,7 +2477,7 @@ function askForm() {
   return el("form", { class: "help-form", novalidate: "", onsubmit: (event) => { event.preventDefault(); submit(); } },
     formError,
     el("label", {}, "Subject", subject, subjectError),
-    el("label", {}, "Your question", message, messageError),
+    el("label", {}, customerId ? "Message" : "Your question", message, messageError),
     el("div", { class: "actions" }, send));
 }
 
@@ -2496,12 +2517,12 @@ function helpConversationPanel(request) {
     send.disabled = false;
   };
 
-  const close = () => openConfirm("Close question", "Close this question? Nobody can reply to it after that.", async () => {
+  const close = () => openConfirm("Close conversation", "Close this conversation? Nobody can reply to it after that.", async () => {
     state.help.request = await api(`/api/help-requests/${request.id}/close`, { method: "POST" });
     state.detailError = null;
     renderDetail();
-    toast("Question closed.");
-  }, "Close question");
+    toast("Conversation closed.");
+  }, "Close conversation");
 
   return el("div", { class: "panel" },
     el("div", { class: "panel-head" },
@@ -2509,10 +2530,10 @@ function helpConversationPanel(request) {
         el("h2", {}, request.subject),
         el("p", { class: "muted" },
           isStaff() && request.customerName ? `${request.customerName} · ` : "",
-          helpStatusBadge(request.status))),
+          helpStatusBadge(request.status, request.openedByBank))),
       el("div", { class: "button-row" },
         isStaff() ? el("button", { type: "button", onclick: () => selectCustomer(request.customerId) }, "Open customer") : null,
-        closed ? null : el("button", { type: "button", class: "danger", onclick: close }, "Close question"),
+        closed ? null : el("button", { type: "button", class: "danger", onclick: close }, "Close conversation"),
         el("button", { type: "button", onclick: backToHelpList }, "Back"))),
     el("div", { class: "conversation" }, ...messages),
     closed
@@ -4289,6 +4310,7 @@ async function showApp(user) {
   if (!isStaff()) watchNotifications();
 
   if (isStaff()) {
+    await refreshHelpUnread();
     renderDetail();
     await loadCustomers();
   } else {
@@ -4450,6 +4472,23 @@ for (const kind of ["pointerdown", "keydown", "scroll", "touchstart"]) {
   document.addEventListener(kind, () => { lastActivity = Date.now(); }, { passive: true, capture: true });
 }
 
+/** Conversations with something new: on the Help button for customers, on the Help requests tile for staff. */
+function showHelpUnread(count) {
+  state.helpUnread = count;
+  const badge = $("help-count");
+  badge.textContent = count > 99 ? "99+" : String(count);
+  badge.hidden = isStaff() || count === 0;
+  $("help").setAttribute("aria-label", isStaff() || count === 0 ? "Help" : `Help, ${count} new ${count === 1 ? "message" : "messages"}`);
+}
+
+async function refreshHelpUnread() {
+  try {
+    showHelpUnread((await api("/api/help-requests/unread")).count);
+  } catch {
+    // Not worth an error: the count shows again next time.
+  }
+}
+
 function showUnreadCount(unread) {
   const count = $("notifications-count");
   count.textContent = unread > 99 ? "99+" : String(unread);
@@ -4465,6 +4504,7 @@ function watchNotifications() {
     if (Date.now() - lastActivity > NOTIFICATION_IDLE_MS) return;
     try {
       showUnreadCount((await api("/api/notifications")).unread);
+      await refreshHelpUnread();
     } catch {
       // Shown again at the next check; a signed-out session is handled by api().
     }

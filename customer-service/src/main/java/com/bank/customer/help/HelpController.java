@@ -6,12 +6,14 @@ import com.bank.customer.help.HelpDtos.HelpRequestSummary;
 import com.bank.customer.help.HelpDtos.NewHelpRequest;
 import jakarta.validation.Valid;
 import java.net.URI;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /** Help: questions from customers and the bank's answers. Who may call what is in SecurityConfig. */
@@ -30,10 +33,10 @@ public class HelpController {
 
     private final HelpService help;
 
-    /** Customers only. */
+    /** A customer asks; staff write to a customer first, saying whom with customerId. */
     @PostMapping
     public ResponseEntity<HelpRequestDetail> open(Authentication caller, @Valid @RequestBody NewHelpRequest request) {
-        HelpRequestDetail created = help.open(caller, request.subject(), request.message());
+        HelpRequestDetail created = help.open(caller, request.subject(), request.message(), request.customerId());
         return ResponseEntity.created(URI.create("/api/help-requests/" + created.id())).body(created);
     }
 
@@ -53,6 +56,19 @@ public class HelpController {
     @PostMapping("/{id}/messages")
     public HelpRequestDetail reply(Authentication caller, @PathVariable Long id, @Valid @RequestBody HelpReply reply) {
         return help.reply(caller, id, reply.message());
+    }
+
+    /** How many conversations have something new for the caller's side. */
+    @GetMapping("/unread")
+    public Map<String, Long> unread(Authentication caller) {
+        return Map.of("count", help.unread(caller));
+    }
+
+    /** Called when the caller opens a conversation. */
+    @PostMapping("/{id}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void read(Authentication caller, @PathVariable Long id) {
+        help.markRead(caller, id);
     }
 
     @PostMapping("/{id}/close")

@@ -21,4 +21,16 @@ interface HelpRequestRepository extends JpaRepository<HelpRequest, Long> {
     Page<HelpRequest> findByCustomerId(Long customerId, Pageable pageable);
 
     Page<HelpRequest> findByStatusIn(Collection<HelpStatus> statuses, Pageable pageable);
+
+    /** Conversations where the bank wrote something this customer hasn't read. Matches HelpRequest.unreadFor. */
+    @Query("""
+            select count(r) from HelpRequest r where r.customerId = :customerId and r.bankLastMessageAt is not null
+              and (r.customerReadAt is null or r.bankLastMessageAt > r.customerReadAt)""")
+    long countUnreadByCustomer(Long customerId);
+
+    /** Conversations where a customer wrote something no member of staff has read. */
+    @Query("""
+            select count(r) from HelpRequest r where r.customerLastMessageAt is not null
+              and (r.bankReadAt is null or r.customerLastMessageAt > r.bankReadAt)""")
+    long countUnreadByBank();
 }

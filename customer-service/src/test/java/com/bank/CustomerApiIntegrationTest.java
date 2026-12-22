@@ -943,6 +943,27 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aMessageFromTheBankIsAlwaysEmailedWithoutWhatItSays() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"HELP_REQUEST_OPENED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"fromBank\":true}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"HELP_MESSAGE_SENT\","
+                + "\"data\":{\"customerId\":" + customer + ",\"fromBank\":true}}");
+        // What the customer writes themselves is not sent back to them.
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"HELP_MESSAGE_SENT\","
+                + "\"data\":{\"customerId\":" + customer + ",\"fromBank\":false}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "You have a new message from the bank", "The bank replied to your message");
+        assertThat(emailsTo(email)).allSatisfy(message -> assertThat(message.getText())
+                .contains("Open Help in the app to read it."));
+    }
+
+    @Test
     void fixedDepositsAreExplainedWhenOpenedAndPaidOut() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

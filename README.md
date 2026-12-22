@@ -801,10 +801,20 @@ own; staff see every customer's questions (also from the **Help requests** tile)
 and answer them. Either side can close a question, after which nobody can reply to it. Customers see
 staff answers as from "the bank"; which member of staff wrote each one is still stored.
 
-The API is `/api/help-requests` in `customer-service`: `POST` asks (customers only), `GET` lists (a
-customer's own, or for staff everyone's, filtered with `status=WAITING_FOR_BANK`, `ANSWERED` or `CLOSED`),
-and `/{id}`, `/{id}/messages` and `/{id}/close` read, reply and close. A customer gets a 404 for anyone
-else's question. Each customer may have 5 open questions at a time; subjects are up to 120 characters and
+**Staff can write first.** **Send a message** on a customer's page starts a conversation in that customer's Help,
+for example about a flagged payment.
+
+**Nobody misses a reply.** When the bank writes, the customer gets a notification and an email, even with
+transaction emails off. Neither says what was written, only to open Help: messages are only shown in the app.
+Conversations with something unread are marked **New**, the customer's **Help** button shows how many, and the staff
+**Help requests** tile shows how many have customer messages no member of staff has opened yet (opening one reads it
+for all staff). Writing a message, or closing a conversation, counts as reading it.
+
+The API is `/api/help-requests` in `customer-service`: `POST` asks (staff add `customerId` to write to that customer),
+`GET` lists (a customer's own, or for staff everyone's, filtered with `status=WAITING_FOR_BANK`, `ANSWERED` or
+`CLOSED`; each says whether it is `unread`), `GET /unread` counts, and `/{id}`, `/{id}/messages`, `/{id}/read` and
+`/{id}/close` read, reply, mark read and close. Migration V10 adds who read what. A customer gets a 404 for anyone
+else's question. Each customer may ask 5 open questions at a time (staff may write to anyone); subjects are up to 120 characters and
 messages up to 2000. Deleting a customer deletes their questions. Events and the audit log record only
 ids (`HELP_REQUEST_OPENED`, `HELP_MESSAGE_SENT`, `HELP_REQUEST_CLOSED`, with the question as `help-<id>`),
 never what was written.

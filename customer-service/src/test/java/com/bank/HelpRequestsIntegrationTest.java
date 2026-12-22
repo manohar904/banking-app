@@ -122,10 +122,63 @@ class HelpRequestsIntegrationTest {
     }
 
     @Test
-    void onlyCustomersAsk() throws Exception {
+    void staffWriteToACustomerFirstAndTheCustomerIsTold() throws Exception {
+        long customer = createCustomer("Mary", "Jackson");
+
+        // Staff must say whom they are writing to.
         mockMvc.perform(asStaff(post("/api/help-requests"))
                         .contentType(MediaType.APPLICATION_JSON).content(questionJson("Hello", "World")))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isBadRequest());
+        String created = mockMvc.perform(asStaff(post("/api/help-requests")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\": \"About your payment\", \"message\": \"Was this you?\", \"customerId\": "
+                                + customer + "}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.openedByBank").value(true))
+                .andExpect(jsonPath("$.status").value("ANSWERED"))
+                .andExpect(jsonPath("$.messages[0].fromBank").value(true))
+                .andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(created, "$.id")).longValue();
+
+        mockMvc.perform(asCustomer(customer, get("/api/help-requests")))
+                .andExpect(jsonPath("$.content[0].id").value(id))
+                .andExpect(jsonPath("$.content[0].unread").value(true));
+        mockMvc.perform(asCustomer(customer, get("/api/help-requests/unread"))).andExpect(jsonPath("$.count").value(1));
+        // The event says whom to tell, and that the bank wrote; never what.
+        assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ? and payload like ?",
+                String.class, "help-" + id, "%HELP_REQUEST_OPENED%"))
+                .contains("\"customerId\":" + customer).contains("\"fromBank\":true").doesNotContain("Was this you");
+
+        mockMvc.perform(asCustomer(customer, post("/api/help-requests/{id}/read", id))).andExpect(status().isNoContent());
+        mockMvc.perform(asCustomer(customer, get("/api/help-requests/unread"))).andExpect(jsonPath("$.count").value(0));
+    }
+
+    @Test
+    void eachSideSeesWhatTheOtherWroteUntilTheyReadIt() throws Exception {
+        long customer = createCustomer("Katherine", "Johnson");
+        long before = unreadForStaff();
+        long question = ask(customer, "Statement", "Where is my statement?");
+
+        assertThat(unreadForStaff()).isEqualTo(before + 1);
+        mockMvc.perform(asStaff(get("/api/help-requests").param("status", "WAITING_FOR_BANK")))
+                .andExpect(jsonPath("$.content[?(@.id == %d)].unread".formatted(question)).value(true));
+        // The customer wrote it, so it is not new to them.
+        mockMvc.perform(asCustomer(customer, get("/api/help-requests/unread"))).andExpect(jsonPath("$.count").value(0));
+
+        // Answering reads it for all staff, and makes it new to the customer.
+        mockMvc.perform(asStaff(post("/api/help-requests/{id}/messages", question))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"message\": \"In the app, under Statements.\"}"));
+        assertThat(unreadForStaff()).isEqualTo(before);
+        mockMvc.perform(asCustomer(customer, get("/api/help-requests/unread"))).andExpect(jsonPath("$.count").value(1));
+        assertThat(jdbc.queryForObject("select payload from outbox_events where aggregate_id = ? and payload like ?",
+                String.class, "help-" + question, "%HELP_MESSAGE_SENT%")).contains("\"customerId\":" + customer);
+
+        // Someone else's conversation can't be marked read.
+        long other = createCustomer("Dorothy", "Vaughan");
+        mockMvc.perform(asCustomer(other, post("/api/help-requests/{id}/read", question))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void signedOutNobodyWrites() throws Exception {
         mockMvc.perform(post("/api/help-requests")
                         .contentType(MediaType.APPLICATION_JSON).content(questionJson("Hello", "World")))
                 .andExpect(status().isUnauthorized());
@@ -169,6 +222,12 @@ class HelpRequestsIntegrationTest {
         assertThat(jdbc.queryForObject("select count(*) from help_requests where id = ?", Long.class, question)).isZero();
         assertThat(jdbc.queryForObject("select count(*) from help_messages where request_id = ?", Long.class, question))
                 .isZero();
+    }
+
+    private long unreadForStaff() throws Exception {
+        String json = mockMvc.perform(asStaff(get("/api/help-requests/unread"))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(json, "$.count")).longValue();
     }
 
     private long ask(long customer, String subject, String message) throws Exception {

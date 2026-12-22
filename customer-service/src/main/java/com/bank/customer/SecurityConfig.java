@@ -21,11 +21,10 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/customers/*").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/customers", "/api/customers/*", "/api/customers/*/transaction-emails")
                 .hasRole("STAFF")
-                // Help: only customers ask; both sides read, reply and close. HelpService checks
-                // that a customer only touches their own questions.
-                .requestMatchers(HttpMethod.POST, "/api/help-requests").hasRole("CUSTOMER")
+                // Help: customers ask and staff write to a customer first; both sides read, reply, mark read
+                // and close. HelpService checks that a customer only touches their own conversations.
                 .requestMatchers("/api/help-requests", "/api/help-requests/*", "/api/help-requests/*/messages",
-                        "/api/help-requests/*/close")
+                        "/api/help-requests/*/read", "/api/help-requests/*/close")
                 .hasAnyRole(ServiceSecurity.PEOPLE)
                 // Notifications: each customer reads their own. Staff have none.
                 .requestMatchers("/api/notifications", "/api/notifications/read").hasRole("CUSTOMER"));

@@ -43,6 +43,12 @@ final class TransactionMessages {
      */
     static final String TRANSFER_LIMIT = "TRANSFER_LIMIT_CHANGED";
 
+    /**
+     * Published by Help when someone writes. The customer is told when the bank writes to them, always: they may be
+     * waiting for the answer. Neither the event nor the message says what was written; it is only shown in the app.
+     */
+    static final Set<String> HELP = Set.of("HELP_REQUEST_OPENED", "HELP_MESSAGE_SENT");
+
     /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
     static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
 
@@ -103,6 +109,9 @@ final class TransactionMessages {
         }
         if (type.equals(TRANSFER_LIMIT)) {
             return transferLimit(event, data);
+        }
+        if (HELP.contains(type)) {
+            return fromTheBank(event, type, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -320,6 +329,16 @@ final class TransactionMessages {
                 ? "From tomorrow it is " + usual + " again.\n" : "";
         return new Message(event.path("eventId").asString(), TRANSFER_LIMIT, data.path("customerId").asLong(), title,
                 "This is the most you can send by transfer yourself in one day.\n" + tomorrow + who);
+    }
+
+    /** The bank wrote to the customer: a reply, or a new conversation. Nothing for what the customer writes. */
+    private static Message fromTheBank(JsonNode event, String type, JsonNode data) {
+        if (!data.path("fromBank").asBoolean(false) || !data.has("customerId")) {
+            return null;
+        }
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(),
+                type.equals("HELP_MESSAGE_SENT") ? "The bank replied to your message" : "You have a new message from the bank",
+                "Open Help in the app to read it. For your safety, we never put the message itself in an email.\n");
     }
 
     /** A category budget nearly used up, or passed, this month. */

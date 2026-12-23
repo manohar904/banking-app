@@ -4,6 +4,7 @@ import io.micrometer.observation.ObservationRegistry;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -47,7 +48,11 @@ public class InternalClients {
                 .requestFactory(requestFactory)
                 .observationRegistry(observationRegistry)
                 .requestInterceptor((request, body, execution) -> {
-                    request.getHeaders().setBearerAuth(tokens.forThisService());
+                    // A call made for a signed-in person carries a token for them (the gateway's "download my
+                    // data"); every other call is made as this service.
+                    if (!request.getHeaders().containsHeader(HttpHeaders.AUTHORIZATION)) {
+                        request.getHeaders().setBearerAuth(tokens.forThisService());
+                    }
                     return execution.execute(request, body);
                 })
                 .build();

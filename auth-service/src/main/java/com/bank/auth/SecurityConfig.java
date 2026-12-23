@@ -3,6 +3,7 @@ package com.bank.auth;
 import com.bank.common.security.ServiceSecurity;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -19,6 +20,8 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder decoder) throws Exception {
         return ServiceSecurity.build(http, decoder, requests -> requests
+                // Download my data: customers only, each their own. The gateway asks for it.
+                .requestMatchers(HttpMethod.GET, "/api/auth/my-data").hasRole("CUSTOMER")
                 .requestMatchers("/api/auth/**").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/customers/*/login").hasRole("STAFF"));
     }

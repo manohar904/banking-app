@@ -115,6 +115,66 @@ class GatewayTest {
     }
 
     @Test
+    void aCustomerDownloadsAZipOfTheirDataGatheredAsThemselves() throws Exception {
+        browser.signIn();
+        String part = "{\"accounts\": [{\"id\": 1, \"balance\": 12345678901234.50}], \"../escape\": [], \"profile\": []}";
+        customers.answer(200, part);
+        accounts.answer(200, part);
+        auth.answer(200, part);
+
+        HttpResponse<byte[]> answer = browser.client.send(browser.request("/api/my-data").GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+
+        assertThat(answer.statusCode()).isEqualTo(200);
+        assertThat(answer.headers().firstValue("Content-Type").orElseThrow()).isEqualTo("application/zip");
+        assertThat(answer.headers().firstValue("Content-Disposition").orElseThrow())
+                .startsWith("attachment").contains("my-bank-data-");
+        assertThat(answer.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
+        java.util.Map<String, String> files = new java.util.LinkedHashMap<>();
+        try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(
+                new java.io.ByteArrayInputStream(answer.body()))) {
+            for (java.util.zip.ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+                files.put(entry.getName(), new String(zip.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        // A name that is not a plain word is never a file, so nothing can be written outside the folder.
+        assertThat(files.keySet()).containsExactly("README.txt", "accounts.json", "profile.json");
+        assertThat(files.get("accounts.json")).contains("\"balance\" : 12345678901234.50");
+        assertThat(files.get("README.txt")).contains("everything the bank holds about you");
+
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/my-data");
+        assertThat(auth.lastPath.get()).isEqualTo("/api/auth/my-data");
+        assertThat(customers.lastPath.get()).isEqualTo("/api/my-data");
+        // Each service is asked as the customer, so it can only hand out their own data.
+        for (StubService service : List.of(customers, accounts, auth)) {
+            Jwt token = tokens.decoder().decode(service.lastAuthorization.get().substring("Bearer ".length()));
+            assertThat(token.getClaimAsString("role")).isEqualTo("CUSTOMER");
+            assertThat(token.<Number>getClaim("customerId").longValue()).isEqualTo(42L);
+        }
+    }
+
+    @Test
+    void whenAPartCannotBeGatheredNothingIsDownloadedAndTheCustomerIsNotTold() throws Exception {
+        browser.signIn();
+        accounts.answer(500, "{}");
+
+        HttpResponse<String> answer = browser.get("/api/my-data");
+
+        assertThat(answer.statusCode()).isEqualTo(503);
+        assertThat(answer.body()).contains("Nothing was downloaded");
+        // customer-service, which tells the customer, is asked last, so it was never asked.
+        assertThat(customers.lastPath.get()).isNull();
+    }
+
+    @Test
+    void staffHaveNoDataToDownload() throws Exception {
+        browser.signIn("staff-password");
+
+        assertThat(browser.get("/api/my-data").statusCode()).isEqualTo(403);
+        assertThat(accounts.lastPath.get()).isNull();
+    }
+
+    @Test
     void anonymousCallsStopAtTheGateway() throws Exception {
         assertThat(browser.get("/api/customers").statusCode()).isEqualTo(401);
         assertThat(browser.get("/api/accounts/1").statusCode()).isEqualTo(401);
@@ -929,6 +989,10 @@ class GatewayTest {
                 }
                 if (signInsLimited.get()) {
                     respond(exchange, 429, "{}");
+                    return;
+                }
+                if (requestBody.contains("staff-password")) {
+                    respond(exchange, 200, "{\"userId\":3,\"email\":\"grace@example.com\",\"role\":\"STAFF\"}");
                     return;
                 }
                 boolean right = requestBody.contains("right-password");

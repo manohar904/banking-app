@@ -64,6 +64,7 @@ public class TransactionEmails {
                 || message.type().equals(TransactionMessages.PAYMENT_FLAGGED)
                 || message.type().equals(TransactionMessages.TRANSFER_LIMIT)
                 || TransactionMessages.HELP.contains(message.type())
+                || message.type().equals(TransactionMessages.DATA_DOWNLOADED)
                 || message.type().equals(TransactionMessages.NEW_DEVICE)
                 || TransactionMessages.CARD_SECURITY.contains(message.type());
         customers.findById(message.customerId())

@@ -819,6 +819,26 @@ messages up to 2000. Deleting a customer deletes their questions. Events and the
 ids (`HELP_REQUEST_OPENED`, `HELP_MESSAGE_SENT`, `HELP_REQUEST_CLOSED`, with the question as `help-<id>`),
 never what was written.
 
+### Download my data
+
+A customer can download everything the bank holds about them: **Download my data** at the top of the page gives a
+ZIP with a `README.txt` and one JSON file per kind of thing (profile, Help conversations and messages,
+notifications, sign-in details and known browsers, accounts including joint ones, transactions, categories, goals,
+pots, round-ups, budgets, fixed deposits, cards and their statements and cashback, loans and repayments, payees,
+scheduled payments, money requests, disputes, flagged payments and the daily transfer limit). Times are in UTC.
+
+Left out on purpose: the password hash, sign-in and transfer codes, which member of staff did what, staff's notes
+about the customer, why a payment was flagged, and other people's details (the other holder of a joint account, the
+other side of a money request). Each service lists the columns it hands out, so a column added later is never
+included by accident.
+
+The gateway's `GET /api/my-data` (customers only) asks account-service (`GET /api/my-data`), auth-service
+(`GET /api/auth/my-data`) and, last, customer-service (`GET /api/my-data`) with a token for that customer, so each
+can only hand out that customer's data. customer-service then records `PERSONAL_DATA_DOWNLOADED`, and the customer
+gets a notification and an email, even with transaction emails off, so a download by someone else signed in as them
+does not go unnoticed. If any part can't be gathered, nothing is downloaded and the customer is not told. No
+migration.
+
 ### Availability
 
 A service being down now only affects what needs it. Accounts can still be read if `customer-service`

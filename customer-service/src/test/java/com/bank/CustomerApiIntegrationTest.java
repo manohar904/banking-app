@@ -964,6 +964,22 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aDownloadOfTheCustomersDataIsAlwaysEmailed() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"PERSONAL_DATA_DOWNLOADED\","
+                + "\"data\":{\"customerId\":" + customer + "}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).singleElement().satisfies(message -> {
+            assertThat(message.getSubject()).isEqualTo("A copy of your data was downloaded");
+            assertThat(message.getText()).contains("change your password now");
+        });
+    }
+
+    @Test
     void fixedDepositsAreExplainedWhenOpenedAndPaidOut() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

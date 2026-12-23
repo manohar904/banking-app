@@ -65,6 +65,7 @@ public class TransactionEmails {
                 || message.type().equals(TransactionMessages.TRANSFER_LIMIT)
                 || TransactionMessages.HELP.contains(message.type())
                 || message.type().equals(TransactionMessages.DATA_DOWNLOADED)
+                || TransactionMessages.CHILDREN_ALWAYS.contains(message.type())
                 || message.type().equals(TransactionMessages.NEW_DEVICE)
                 || TransactionMessages.CARD_SECURITY.contains(message.type());
         customers.findById(message.customerId())

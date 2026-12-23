@@ -7,6 +7,7 @@ import com.bank.account.AccountStatements;
 import com.bank.account.AccountTransactionRepository;
 import com.bank.account.CustomerServiceClient;
 import com.bank.account.RetiredCustomers;
+import com.bank.account.child.ChildLinks;
 import com.bank.account.card.CardDtos.CardResponse;
 import com.bank.account.card.CardDtos.CardStatementResponse;
 import com.bank.account.card.CardDtos.CardTransactionResponse;
@@ -76,6 +77,7 @@ public class CardService {
     private final SecureRandom random = new SecureRandom();
     private final CardReplacements replacements;
     private final CardCashback cashback;
+    private final ChildLinks childLinks;
 
     /**
      * How statements are worked out. Interest is a yearly percentage, charged monthly; the minimum
@@ -89,6 +91,7 @@ public class CardService {
             AccountTransactionRepository accountLedger, CustomerServiceClient customerService,
             RetiredCustomers retiredCustomers, DomainEvents events, CardStatementRepository statements,
             SpendingAlerts spendingAlerts, RoundUps roundUps, CardReplacements replacements, CardCashback cashback,
+            ChildLinks childLinks,
             @Value("${bank.cards.max-limit}") BigDecimal maxLimit,
             @Value("${bank.cards.annual-interest-rate}") BigDecimal annualInterestRate,
             @Value("${bank.cards.minimum-payment-percent}") BigDecimal minimumPaymentPercent,
@@ -96,6 +99,7 @@ public class CardService {
             @Value("${bank.cards.payment-days}") int paymentDays,
             @Value("${bank.cards.limit-warning-percent}") BigDecimal warningPercent,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
+        this.childLinks = childLinks;
         this.replacements = replacements;
         this.cashback = cashback;
         this.warningPercent = warningPercent;
@@ -118,6 +122,7 @@ public class CardService {
     public CardResponse issue(Long customerId, BigDecimal creditLimit) {
         requireAllowedLimit(creditLimit);
         customerService.requireExists(customerId);
+        childLinks.refuseIfChild(customerId, "a credit card");
         // A customer being deleted is retired first, so this can't leave a card without an owner.
         retiredCustomers.lock(customerId);
         if (retiredCustomers.isRetired(customerId)) {

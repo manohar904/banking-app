@@ -92,6 +92,12 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/transfer-limit").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/transfer-limit/own").hasRole("CUSTOMER")
                 .requestMatchers("/api/transfer-limit").hasRole("STAFF")
+                // Children: both read a family (a customer only their own); staff link and unlink; only the parent
+                // sets pocket money and limits. Children checks the caller is the child's parent.
+                .requestMatchers(HttpMethod.GET, "/api/children", "/api/children/*/accounts/*/transactions")
+                .hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers("/api/children/*/pocket-money", "/api/children/*/limit").hasRole("CUSTOMER")
+                .requestMatchers("/api/children", "/api/children/*").hasRole("STAFF")
                 // Download my data: customers only, each their own. The gateway asks for it.
                 .requestMatchers(HttpMethod.GET, "/api/my-data").hasRole("CUSTOMER"));
     }

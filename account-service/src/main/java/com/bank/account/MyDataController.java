@@ -120,8 +120,13 @@ class MyDataController {
                         select id, transaction_id, account_id, to_account_number, amount, status, created_at, reviewed_at
                         from payment_flags where customer_id = ? order by id""", c)
                 .add("transfer-limit", """
-                        select own_limit, staff_limit, today_limit, today_on, updated_at
+                        select own_limit, parent_limit, staff_limit, today_limit, today_on, updated_at
                         from customer_transfer_limits where customer_id = ?""", c)
+                .add("children", """
+                        select child_customer_id, created_at, pocket_money_amount, pocket_money_day,
+                               pocket_money_from_account_id, pocket_money_to_account_id, pocket_money_next_on,
+                               pocket_money_problem
+                        from children where parent_customer_id = ? order by created_at""", c)
                 .parts();
     }
 }

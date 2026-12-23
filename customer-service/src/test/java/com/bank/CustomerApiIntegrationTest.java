@@ -980,6 +980,37 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void childrensAccountsAreExplainedAndTheImportantPartsAlwaysEmailed() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"CHILD_LINKED\","
+                + "\"actorRole\":\"STAFF\",\"data\":{\"customerId\":" + customer + ",\"parentCustomerId\":1}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"POCKET_MONEY_MISSED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"childCustomerId\":2,\"amount\":10.00,"
+                + "\"problem\":\"Not enough money in the account ending 1234 on 2026-12-26.\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"TRANSFER_LIMIT_CHANGED\","
+                + "\"actorRole\":\"CUSTOMER\",\"data\":{\"customerId\":" + customer + ",\"change\":\"PARENT_LIMIT\","
+                + "\"dailyLimit\":50.00,\"usualLimit\":50.00}}");
+        // Pocket money paid is like a transfer: not emailed with transaction emails off.
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"POCKET_MONEY_PAID\","
+                + "\"data\":{\"customerId\":" + customer + ",\"parentCustomerId\":1,\"amount\":10.00}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "Your parent or guardian can now see your accounts",
+                "Pocket money of 10.00 was not paid",
+                "Your parent or guardian set your daily transfer limit to 50.00");
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("Not enough money in the account ending 1234"));
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("They can't move your money."));
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("Your parent or guardian changed this in the app."));
+    }
+
+    @Test
     void fixedDepositsAreExplainedWhenOpenedAndPaidOut() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

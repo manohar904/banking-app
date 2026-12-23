@@ -5,6 +5,7 @@ import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransaction;
 import com.bank.account.AccountTransactionRepository;
 import com.bank.account.AccountType;
+import com.bank.account.child.ChildLinks;
 import com.bank.account.TransactionType;
 import com.bank.account.dto.AccountResponse;
 import com.bank.common.ResourceNotFoundException;
@@ -45,16 +46,19 @@ public class Overdrafts {
     private final AccountTransactionRepository ledger;
     private final JdbcTemplate jdbc;
     private final DomainEvents events;
+    private final ChildLinks childLinks;
     private final BigDecimal annualRate;
     private final BigDecimal maxLimit;
     private final Clock clock;
 
     Overdrafts(AccountRepository accounts, AccountTransactionRepository ledger, JdbcTemplate jdbc, DomainEvents events,
+            ChildLinks childLinks,
             @Value("${bank.overdraft.annual-interest-rate}") BigDecimal annualRate,
             @Value("${bank.overdraft.max-limit}") BigDecimal maxLimit,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.accounts = accounts;
         this.ledger = ledger;
+        this.childLinks = childLinks;
         this.jdbc = jdbc;
         this.events = events;
         this.annualRate = annualRate;
@@ -77,6 +81,9 @@ public class Overdrafts {
         }
         if (limit.signum() > 0 && account.getType() != AccountType.CHECKING) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Only checking accounts can have an overdraft.");
+        }
+        if (limit.signum() > 0) {
+            childLinks.refuseIfChild(account.getCustomerId(), "an overdraft");
         }
         try {
             account.overdraftLimit(limit);

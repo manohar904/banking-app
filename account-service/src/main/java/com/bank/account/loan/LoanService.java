@@ -6,6 +6,7 @@ import com.bank.account.AccountTransaction;
 import com.bank.account.AccountTransactionRepository;
 import com.bank.account.InsufficientFundsException;
 import com.bank.account.RetiredCustomers;
+import com.bank.account.child.ChildLinks;
 import com.bank.account.TransactionType;
 import com.bank.account.loan.LoanDtos.LoanOffer;
 import com.bank.account.loan.LoanDtos.LoanQuote;
@@ -58,11 +59,14 @@ public class LoanService {
     private final LoanTerms terms;
     private final SpendingAlerts spendingAlerts;
     private final RoundUps roundUps;
+    private final ChildLinks childLinks;
     private final Clock clock;
 
     LoanService(LoanRepository loans, LoanRepaymentRepository repayments, AccountRepository accounts,
             AccountTransactionRepository ledger, RetiredCustomers customerLock, DomainEvents events, LoanTerms terms,
-            SpendingAlerts spendingAlerts, RoundUps roundUps, @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
+            SpendingAlerts spendingAlerts, RoundUps roundUps, ChildLinks childLinks,
+            @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
+        this.childLinks = childLinks;
         this.spendingAlerts = spendingAlerts;
         this.roundUps = roundUps;
         this.loans = loans;
@@ -95,6 +99,7 @@ public class LoanService {
                 .filter(found -> found.getCustomerId().equals(customerId))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found."));
         requireWithinTerms(amount, months);
+        childLinks.refuseIfChild(customerId, "a loan");
         // Held until this commits, so two requests sent at the same moment are checked one after the other.
         customerLock.lock(customerId);
         if (loans.countByCustomerIdAndStatus(customerId, LoanStatus.REQUESTED) > 0) {

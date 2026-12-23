@@ -55,6 +55,14 @@ final class TransactionMessages {
      */
     static final String DATA_DOWNLOADED = "PERSONAL_DATA_DOWNLOADED";
 
+    /**
+     * Published by account-service for children's accounts. Always sent: a child is told when a parent can see their
+     * accounts, or no longer can, and a parent when pocket money could not be paid. Pocket money paid is a normal
+     * message, like a transfer.
+     */
+    static final Set<String> CHILDREN_ALWAYS = Set.of("CHILD_LINKED", "CHILD_UNLINKED", "POCKET_MONEY_MISSED");
+    static final String POCKET_MONEY_PAID = "POCKET_MONEY_PAID";
+
     /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
     static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
 
@@ -121,6 +129,9 @@ final class TransactionMessages {
         }
         if (type.equals(DATA_DOWNLOADED)) {
             return dataDownloaded(event, data);
+        }
+        if (CHILDREN_ALWAYS.contains(type) || type.equals(POCKET_MONEY_PAID)) {
+            return children(event, type, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -329,11 +340,15 @@ final class TransactionMessages {
         String title = switch (data.path("change").asString("")) {
             case "TODAY_ONLY" -> "Your daily transfer limit is " + limit + " for today";
             case "OWN_LIMIT" -> "You lowered your daily transfer limit to " + limit;
-            case "BANK_LIMIT", "OWN_LIMIT_REMOVED" -> "Your daily transfer limit is back to " + limit;
+            case "PARENT_LIMIT" -> "Your parent or guardian set your daily transfer limit to " + limit;
+            case "BANK_LIMIT", "OWN_LIMIT_REMOVED", "PARENT_LIMIT_REMOVED" -> "Your daily transfer limit is back to " + limit;
             default -> "Your daily transfer limit is now " + limit;
         };
-        String who = "STAFF".equals(event.path("actorRole").asString(""))
-                ? "This was changed by bank staff.\n" : "You changed this in the app.\n";
+        String change = data.path("change").asString("");
+        boolean byStaff = "STAFF".equals(event.path("actorRole").asString(""));
+        String who = byStaff ? "This was changed by bank staff.\n"
+                : change.startsWith("PARENT_LIMIT") ? "Your parent or guardian changed this in the app.\n"
+                : "You changed this in the app.\n";
         String tomorrow = "TODAY_ONLY".equals(data.path("change").asString(""))
                 ? "From tomorrow it is " + usual + " again.\n" : "";
         return new Message(event.path("eventId").asString(), TRANSFER_LIMIT, data.path("customerId").asLong(), title,
@@ -348,6 +363,32 @@ final class TransactionMessages {
         return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(),
                 type.equals("HELP_MESSAGE_SENT") ? "The bank replied to your message" : "You have a new message from the bank",
                 "Open Help in the app to read it. For your safety, we never put the message itself in an email.\n");
+    }
+
+    /** Children's accounts: to the child when linked, unlinked or paid; to the parent when pocket money was missed. */
+    private static Message children(JsonNode event, String type, JsonNode data) {
+        if (!data.has("customerId")) {
+            return null;
+        }
+        String id = event.path("eventId").asString();
+        long to = data.path("customerId").asLong();
+        return switch (type) {
+            case "CHILD_LINKED" -> new Message(id, type, to, "Your parent or guardian can now see your accounts",
+                    "They can see your accounts and what goes in and out, pay you pocket money and set the most you can"
+                            + " send in a day. They can't move your money.\n");
+            case "CHILD_UNLINKED" -> new Message(id, type, to, "Your accounts are no longer linked to a parent",
+                    "Your parent or guardian can no longer see your accounts, and pocket money has stopped.\n");
+            case "POCKET_MONEY_PAID" -> data.path("amount").isNumber()
+                    ? new Message(id, type, to, "You got your pocket money: " + money(data.path("amount")),
+                            "It was paid into your account by your parent or guardian.\n")
+                    : null;
+            case "POCKET_MONEY_MISSED" -> data.path("amount").isNumber()
+                    ? new Message(id, type, to, "Pocket money of " + money(data.path("amount")) + " was not paid",
+                            data.path("problem").asString("") + "\nIt will be paid next week if it can be. You can change"
+                                    + " the account it comes from in the app.\n")
+                    : null;
+            default -> null;
+        };
     }
 
     /** A copy of everything the bank holds about the customer was downloaded. */

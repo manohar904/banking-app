@@ -317,6 +317,8 @@ async function selectCustomer(id) {
     state.moneyRequests = moneyRequests;
     state.disputes = disputes;
     state.notes = isStaff() ? await fetchNotes(id) : null;
+    state.family = await fetchFamily(id);
+    state.childHistory = null;
     if (version !== selectionVersion) return;
     state.account = null;
     state.loan = null;
@@ -663,6 +665,7 @@ function customerPanel() {
     transactionEmailsRow(customer),
     notesSection(customer),
     messageCustomerSection(customer),
+    familySection(customer),
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Accounts"),
       isStaff() ? el("button", { type: "button", onclick: openAccountDialog }, "New account") : null),
@@ -1518,6 +1521,11 @@ function transferLimitText(limits) {
     parts.push(staff
       ? `The customer lowered their own limit to ${money(limits.ownLimit)}. Only they can remove that.`
       : `You lowered your own limit to ${money(limits.ownLimit)}.`);
+  }
+  if (limits.parentLimit != null) {
+    parts.push(staff
+      ? `Their parent or guardian set a limit of ${money(limits.parentLimit)}. Only the parent can change that.`
+      : `Your parent or guardian set a limit of ${money(limits.parentLimit)}.`);
   }
   return parts.join(" ");
 }
@@ -5164,4 +5172,234 @@ function confirmDownloadMyData() {
       await download("/api/my-data", "my-bank-data.zip", "application/zip");
       toast("Your data was downloaded.");
     }, "Download");
+}
+
+/* ---------- Children's accounts ---------- */
+
+const WEEKDAYS = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
+const weekdayName = (day) => day.charAt(0) + day.slice(1).toLowerCase();
+
+/** The customer's parent, if they are a child, and their children. Undefined when it can't be loaded. */
+async function fetchFamily(customerId) {
+  try {
+    return await api(isStaff() ? `/api/children?customerId=${customerId}` : "/api/children");
+  } catch {
+    return undefined;
+  }
+}
+
+async function refreshFamily(message) {
+  state.family = await fetchFamily(state.customer.id);
+  if (message) toast(message);
+  renderDetail();
+}
+
+/** Staff link a child to a parent; a child sees who their parent is; a parent manages their children. */
+function familySection(customer) {
+  const family = state.family;
+  if (family === undefined) return isStaff() ? el("p", { class: "muted" }, "Family could not be loaded.") : null;
+  if (isStaff()) return staffFamilySection(customer, family);
+  if (family.parentCustomerId != null) {
+    return el("p", { class: "notify-row muted" },
+      `${family.parentName ?? "Your parent or guardian"} can see your accounts, pay you pocket money and set the most you can send in a day. They can't move your money.`);
+  }
+  if (!family.children.length) return null;
+  return el("div", { class: "spaced-top" },
+    el("h3", {}, "Your children"),
+    ...family.children.map((child) => childCard(child)));
+}
+
+function staffFamilySection(customer, family) {
+  const parentRow = family.parentCustomerId != null
+    ? el("p", { class: "notify-row" },
+      el("span", {}, "Child of ", el("strong", {}, family.parentName ?? `customer ${family.parentCustomerId}`), ". "),
+      el("button", { type: "button", onclick: () => selectCustomer(family.parentCustomerId) }, "Open parent"),
+      el("button", {
+        type: "button",
+        class: "danger",
+        onclick: () => openConfirm("Unlink from parent",
+          `${customer.firstName}'s parent will no longer see their accounts, pocket money stops and the parent's limit is removed. ${customer.firstName} is emailed.`,
+          async () => {
+            await api(`/api/children/${customer.id}`, { method: "DELETE" });
+            await refreshFamily("Unlinked.");
+          }, "Unlink"),
+      }, "Unlink"))
+    : null;
+  const childRows = family.children.map((child) => el("li", { class: "notify-row" },
+    el("span", {}, child.name ?? `Customer ${child.customerId}`),
+    el("button", { type: "button", onclick: () => selectCustomer(child.customerId) }, "Open")));
+
+  let form = null;
+  if (family.parentCustomerId == null && !family.children.length) {
+    const parentId = el("input", { name: "parentCustomerId", inputmode: "numeric", autocomplete: "off", "aria-label": "Parent's customer number" });
+    const error = el("span", { class: "field-error", role: "alert" });
+    const link = el("button", { type: "submit" }, "Link");
+    form = el("form", {
+      class: "money-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        const value = parentId.value.trim();
+        if (!/^\d{1,18}$/.test(value)) {
+          error.textContent = "Enter the parent's customer number.";
+          return;
+        }
+        link.disabled = true;
+        try {
+          await api("/api/children", { method: "POST", body: { childCustomerId: customer.id, parentCustomerId: Number(value) } });
+          await refreshFamily(`${customer.firstName} is now linked to their parent, and has been emailed.`);
+        } catch (failure) {
+          error.textContent = failure.fieldErrors?.parentCustomerId ?? failure.message;
+          link.disabled = false;
+        }
+      },
+    }, el("label", {}, "Make a child of customer number", parentId), link, error);
+  }
+  if (!parentRow && !childRows.length && !form) return null;
+  return el("details", { class: "goal", open: parentRow || childRows.length ? "" : null },
+    el("summary", {}, "Family"),
+    parentRow,
+    childRows.length ? el("p", { class: "muted" }, "Children:") : null,
+    childRows.length ? el("ul", { class: "plain-list" }, ...childRows) : null,
+    form ? el("p", { class: "muted" }, "A child's parent or guardian sees their accounts, pays them pocket money and can set a lower daily transfer limit. Children can't have credit cards, loans or overdrafts.") : null,
+    form);
+}
+
+/** One child, as their parent sees them. */
+function childCard(child) {
+  const name = child.name ?? "Your child";
+  const history = state.childHistory?.childId === child.customerId ? state.childHistory : null;
+  const accounts = child.accounts.map((account) => el("li", {},
+    el("span", { class: "account-name" }, accountName(account), el("small", { class: "number muted" }, account.accountNumber)),
+    el("span", { class: "money" }, moneyFormat.format(account.balance)),
+    el("button", { type: "button", onclick: () => showChildHistory(child, account) }, "History")));
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, name)),
+    child.accounts.length ? el("ul", { class: "plain-list" }, ...accounts) : el("p", { class: "muted" }, `${name} has no accounts yet.`),
+    history ? childHistoryList(history) : null,
+    pocketMoneyForm(child, name),
+    childLimitForm(child, name));
+}
+
+async function showChildHistory(child, account) {
+  try {
+    const page = await api(`/api/children/${child.customerId}/accounts/${account.id}/transactions?size=20`);
+    state.childHistory = { childId: child.customerId, account, entries: page.content };
+  } catch (error) {
+    toast(error.message, "error");
+    return;
+  }
+  renderDetail();
+}
+
+function childHistoryList(history) {
+  return el("div", {},
+    el("p", { class: "muted" }, `Latest in ${accountName(history.account)}:`),
+    history.entries.length
+      ? el("ul", { class: "plain-list" }, ...history.entries.map((entry) => el("li", { class: "notify-row" },
+        el("span", {}, entryLabel(entry), " ", el("small", { class: "muted" }, dateFormat.format(new Date(entry.createdAt)))),
+        el("span", { class: "money" }, moneyFormat.format(entry.amount)))))
+      : el("p", { class: "empty" }, "Nothing yet."));
+}
+
+function pocketMoneyForm(child, name) {
+  const current = child.pocketMoney;
+  const amount = el("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", value: current?.amount ?? "" });
+  const day = el("select", { name: "day" }, ...WEEKDAYS.map((value) =>
+    el("option", { value, selected: (current?.day ?? "SATURDAY") === value ? "" : null }, weekdayName(value))));
+  const from = el("select", { name: "from" }, ...state.accounts.map((account) =>
+    el("option", { value: account.id, selected: current?.fromAccountId === account.id ? "" : null }, `${accountName(account)} ${account.accountNumber}`)));
+  const to = el("select", { name: "to" }, ...child.accounts.map((account) =>
+    el("option", { value: account.id, selected: current?.toAccountId === account.id ? "" : null }, `${accountName(account)} ${account.accountNumber}`)));
+  const error = el("span", { class: "field-error", role: "alert" });
+  const save = el("button", { type: "submit" }, current ? "Change" : "Start pocket money");
+  if (!state.accounts.length || !child.accounts.length) {
+    return el("p", { class: "muted" }, "Pocket money needs an account of yours to pay from and one of theirs to pay into.");
+  }
+  const form = el("form", {
+    class: "money-form",
+    novalidate: "",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      const value = amount.value.trim().replace(/,/g, "");
+      if (!AMOUNT_PATTERN.test(value) || Number(value) <= 0) {
+        error.textContent = "Enter an amount, with at most 2 decimals.";
+        return;
+      }
+      save.disabled = true;
+      try {
+        await api(`/api/children/${child.customerId}/pocket-money`, {
+          method: "PUT",
+          body: { amount: value, day: day.value, fromAccountId: Number(from.value), toAccountId: Number(to.value) },
+        });
+        await refreshFamily(`${name} gets ${moneyFormat.format(value)} every ${weekdayName(day.value)}.`);
+      } catch (failure) {
+        error.textContent = failure.fieldErrors?.amount ?? failure.message;
+        save.disabled = false;
+      }
+    },
+  }, el("label", {}, "Amount", amount), el("label", {}, "Every", day), el("label", {}, "From", from), el("label", {}, "Into", to), save);
+  const stop = current ? el("button", {
+    type: "button",
+    onclick: () => openConfirm("Stop pocket money", `Stop paying ${name} pocket money?`, async () => {
+      await api(`/api/children/${child.customerId}/pocket-money`, { method: "DELETE" });
+      await refreshFamily("Pocket money stopped.");
+    }, "Stop"),
+  }, "Stop") : null;
+  return el("details", { class: "spaced-top", open: current?.problem ? "" : null },
+    el("summary", {}, current
+      ? `Pocket money: ${moneyFormat.format(current.amount)} every ${weekdayName(current.day)}`
+      : "Pocket money"),
+    current ? el("p", { class: "muted" }, `Next on ${dayFormat.format(new Date(`${current.nextOn}T12:00:00`))}.`) : null,
+    current?.problem ? el("p", { class: "form-error" }, `Last time it wasn't paid: ${current.problem}`) : null,
+    form,
+    stop ? el("div", { class: "button-row" }, stop) : null,
+    error);
+}
+
+function childLimitForm(child, name) {
+  const limits = child.transferLimit;
+  const input = el("input", { name: "limit", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", value: limits.parentLimit ?? "" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const save = el("button", { type: "submit" }, "Set limit");
+  const form = el("form", {
+    class: "money-form",
+    novalidate: "",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      const value = input.value.trim().replace(/,/g, "");
+      if (!AMOUNT_PATTERN.test(value)) {
+        error.textContent = "Enter an amount, with at most 2 decimals.";
+        return;
+      }
+      save.disabled = true;
+      try {
+        await api(`/api/children/${child.customerId}/limit`, { method: "PUT", body: { limit: value } });
+        await refreshFamily(`${name} can now send up to ${moneyFormat.format(value)} a day. They have been emailed.`);
+      } catch (failure) {
+        error.textContent = failure.fieldErrors?.limit ?? failure.message;
+        save.disabled = false;
+      }
+    },
+  }, el("label", {}, "Most they can send in a day", input), save);
+  const remove = limits.parentLimit != null ? el("button", {
+    type: "button",
+    onclick: async () => {
+      try {
+        await api(`/api/children/${child.customerId}/limit`, { method: "DELETE" });
+        await refreshFamily("Your limit for them was removed.");
+      } catch (failure) {
+        error.textContent = failure.message;
+      }
+    },
+  }, "Remove my limit") : null;
+  return el("details", { class: "spaced-top" },
+    el("summary", {}, `Daily transfer limit: ${moneyFormat.format(limits.dailyLimit)}`),
+    el("p", { class: "muted" }, `The bank allows ${moneyFormat.format(limits.staffLimit ?? limits.bankLimit)}. You can set a lower one; ${name} can't remove it.`),
+    form,
+    remove ? el("div", { class: "button-row" }, remove) : null,
+    error);
 }

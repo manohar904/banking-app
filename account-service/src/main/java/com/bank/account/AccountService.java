@@ -1,6 +1,7 @@
 package com.bank.account;
 
 import com.bank.account.card.CardRepository;
+import com.bank.account.child.ChildLinks;
 import com.bank.account.card.CardStatus;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.CreateAccountRequest;
@@ -52,6 +53,7 @@ public class AccountService {
     private final SpendingAlerts spendingAlerts;
     private final RoundUps roundUps;
     private final AccountHolderRepository holderRepository;
+    private final ChildLinks childLinks;
     private final SecureRandom random = new SecureRandom();
 
     public AccountResponse create(CreateAccountRequest request) {
@@ -255,6 +257,7 @@ public class AccountService {
         if (cardRepository.existsByCustomerIdAndStatusNot(customerId, CardStatus.CLOSED)) {
             throw new ConflictException("Customer " + customerId + " still has an open credit card.");
         }
+        childLinks.refuseIfLinked(customerId);
         retiredCustomers.add(customerId);
     }
 

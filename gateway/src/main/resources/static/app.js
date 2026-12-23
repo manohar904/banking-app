@@ -4306,6 +4306,7 @@ async function showApp(user) {
   $("audit-log").hidden = !isStaff();
   $("sidebar").hidden = !isStaff();
   $("notifications").hidden = isStaff();
+  $("my-data").hidden = isStaff();
   document.body.classList.toggle("customer-view", !isStaff());
   if (!isStaff()) watchNotifications();
 
@@ -4611,6 +4612,7 @@ async function signOutDevice(device, button) {
 }
 
 $("devices").onclick = openDevicesDialog;
+$("my-data").onclick = confirmDownloadMyData;
 
 $("devices-sign-out-others").onclick = async (event) => {
   const button = event.target;
@@ -5153,3 +5155,13 @@ start().then(openResetDialogFromLink).catch((error) => {
   state.detailError = error.message;
   renderDetail();
 });
+
+/** A ZIP of everything the bank holds about the customer. They are emailed that a copy was made. */
+function confirmDownloadMyData() {
+  openConfirm("Download my data",
+    "You'll get a ZIP file with everything we hold about you: your details, accounts, transactions, cards, loans and messages. Keep it somewhere safe: anyone with the file can read it. We'll email you that a copy was made.",
+    async () => {
+      await download("/api/my-data", "my-bank-data.zip", "application/zip");
+      toast("Your data was downloaded.");
+    }, "Download");
+}

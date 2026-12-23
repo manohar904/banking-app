@@ -91,6 +91,8 @@ class SecurityConfig {
                 // Daily transfer limits: both read them; staff set a customer's, a customer only lowers their own.
                 .requestMatchers(HttpMethod.GET, "/api/transfer-limit").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/transfer-limit/own").hasRole("CUSTOMER")
-                .requestMatchers("/api/transfer-limit").hasRole("STAFF"));
+                .requestMatchers("/api/transfer-limit").hasRole("STAFF")
+                // Download my data: customers only, each their own. The gateway asks for it.
+                .requestMatchers(HttpMethod.GET, "/api/my-data").hasRole("CUSTOMER"));
     }
 }

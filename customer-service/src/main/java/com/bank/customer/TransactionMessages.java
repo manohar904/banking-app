@@ -49,6 +49,12 @@ final class TransactionMessages {
      */
     static final Set<String> HELP = Set.of("HELP_REQUEST_OPENED", "HELP_MESSAGE_SENT");
 
+    /**
+     * Published by customer-service when a customer downloads a copy of their data. Always sent: if someone else
+     * signed in as them, this is how they find out.
+     */
+    static final String DATA_DOWNLOADED = "PERSONAL_DATA_DOWNLOADED";
+
     /** Published by account-service when a category budget is 80% used or passed. Asked for, so always sent. */
     static final Set<String> BUDGET = Set.of("BUDGET_NEARLY_USED", "BUDGET_PASSED");
 
@@ -112,6 +118,9 @@ final class TransactionMessages {
         }
         if (HELP.contains(type)) {
             return fromTheBank(event, type, data);
+        }
+        if (type.equals(DATA_DOWNLOADED)) {
+            return dataDownloaded(event, data);
         }
         if (type.equals("MONEY_REQUESTED") || type.equals("MONEY_REQUEST_DECLINED")) {
             return moneyRequest(event, type, data);
@@ -339,6 +348,19 @@ final class TransactionMessages {
         return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(),
                 type.equals("HELP_MESSAGE_SENT") ? "The bank replied to your message" : "You have a new message from the bank",
                 "Open Help in the app to read it. For your safety, we never put the message itself in an email.\n");
+    }
+
+    /** A copy of everything the bank holds about the customer was downloaded. */
+    private static Message dataDownloaded(JsonNode event, JsonNode data) {
+        if (!data.has("customerId")) {
+            return null;
+        }
+        return new Message(event.path("eventId").asString(), DATA_DOWNLOADED, data.path("customerId").asLong(),
+                "A copy of your data was downloaded",
+                "Someone signed in to your account downloaded a copy of everything we hold about you.\n"
+                        + "If this was you, there is nothing to do.\n"
+                        + "If it was not, change your password now, then open Devices in the app and sign other devices"
+                        + " out.\n");
     }
 
     /** A category budget nearly used up, or passed, this month. */

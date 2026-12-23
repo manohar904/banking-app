@@ -26,6 +26,8 @@ class SecurityConfig {
                 .requestMatchers("/api/help-requests", "/api/help-requests/*", "/api/help-requests/*/messages",
                         "/api/help-requests/*/read", "/api/help-requests/*/close")
                 .hasAnyRole(ServiceSecurity.PEOPLE)
+                // Download my data: customers only, each their own. The gateway asks for it.
+                .requestMatchers(HttpMethod.GET, "/api/my-data").hasRole("CUSTOMER")
                 // Notifications: each customer reads their own. Staff have none.
                 .requestMatchers("/api/notifications", "/api/notifications/read").hasRole("CUSTOMER"));
     }

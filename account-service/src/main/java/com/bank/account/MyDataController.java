@@ -1,0 +1,127 @@
+package com.bank.account;
+
+import com.bank.common.data.PersonalDataExport;
+import com.bank.common.security.Callers;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * "Download my data": this service's part, for the signed-in customer only. Accounts include joint accounts they hold.
+ * Left out: other people's customer ids (the other holder of a joint account, the other side of a money request),
+ * which member of staff did what, why a payment was flagged (that would teach how to avoid it), transfer codes, and
+ * the bank's own bookkeeping (which months' summaries were sent).
+ */
+@RestController
+@RequiredArgsConstructor
+class MyDataController {
+
+    /** The accounts the customer owns or holds jointly. Takes the customer id twice. */
+    private static final String MY_ACCOUNTS =
+            "(select id from accounts where customer_id = ? union select account_id from account_holders where customer_id = ?)";
+    private static final String MY_CARDS = "(select id from cards where customer_id = ?)";
+
+    private final JdbcTemplate jdbc;
+
+    @GetMapping("/api/my-data")
+    @Transactional(readOnly = true)
+    public Map<String, List<Map<String, Object>>> myData(Authentication caller) {
+        long c = Callers.customerIdOf(caller);
+        return new PersonalDataExport(jdbc)
+                .add("accounts", """
+                        select id, account_number, type, nickname, balance, set_aside, overdraft_limit,
+                               case when customer_id = ? then 'owner' else 'joint holder' end as you_are,
+                               created_at, updated_at, next_interest_on
+                        from accounts where id in %s order by id""".formatted(MY_ACCOUNTS), c, c, c)
+                .add("account-transactions", """
+                        select id, account_id, type, amount, balance_after, counterparty_account_number, transfer_id,
+                               loan_id, card_id, by_customer, created_at
+                        from account_transactions where account_id in %s order by account_id, id"""
+                        .formatted(MY_ACCOUNTS), c, c)
+                .add("transaction-categories", """
+                        select transaction_id, account_id, category, set_at
+                        from transaction_categories where account_id in %s order by transaction_id"""
+                        .formatted(MY_ACCOUNTS), c, c)
+                .add("savings-goals", """
+                        select account_id, name, target_amount, target_date, created_at, updated_at
+                        from savings_goals where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
+                .add("savings-pots", """
+                        select id, account_id, name, amount, target_amount, created_at, updated_at
+                        from savings_pots where account_id in %s order by id""".formatted(MY_ACCOUNTS), c, c)
+                .add("round-ups", """
+                        select account_id, savings_account_id, round_to, created_at, updated_at
+                        from round_ups where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
+                .add("spending-alerts", """
+                        select account_id, amount, created_at, updated_at
+                        from spending_alerts where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
+                .add("category-budgets", """
+                        select account_id, category, amount, created_at, updated_at
+                        from category_budgets where account_id in %s order by account_id, category"""
+                        .formatted(MY_ACCOUNTS), c, c)
+                .add("fixed-deposits", """
+                        select id, account_id, principal, term_months, annual_rate, early_annual_rate, opened_on,
+                               matures_on, status, interest_paid, closed_on, created_at
+                        from fixed_deposits where account_id in %s order by id""".formatted(MY_ACCOUNTS), c, c)
+                .add("overdraft-interest", """
+                        select account_id, month, amount, charged_at
+                        from overdraft_interest_months where account_id in %s order by account_id, month"""
+                        .formatted(MY_ACCOUNTS), c, c)
+                .add("cards", """
+                        select id, last_four, expires_on, status, credit_limit, owed, cashback_account_id,
+                               next_statement_on, created_at, closed_at
+                        from cards where customer_id = ? order by id""", c)
+                .add("card-transactions", """
+                        select id, card_id, type, amount, owed_after, merchant, account_id, created_at
+                        from card_transactions where card_id in %s order by card_id, id""".formatted(MY_CARDS), c)
+                .add("card-statements", """
+                        select id, card_id, period_start, period_end, interest, balance, minimum_payment, due_on, created_at
+                        from card_statements where card_id in %s order by card_id, id""".formatted(MY_CARDS), c)
+                .add("card-replacements", """
+                        select card_id, old_last_four, new_last_four, reason, replaced_at
+                        from card_replacements where card_id in %s order by replaced_at""".formatted(MY_CARDS), c)
+                .add("card-cashback", """
+                        select card_id, card_transaction_id, amount, earned_at, payout_id
+                        from card_cashback where card_id in %s order by id""".formatted(MY_CARDS), c)
+                .add("card-cashback-payouts", """
+                        select id, card_id, account_id, amount, paid_at
+                        from card_cashback_payouts where card_id in %s order by id""".formatted(MY_CARDS), c)
+                .add("loans", """
+                        select id, account_id, status, principal, annual_rate, term_months, monthly_payment,
+                               remaining_principal, payments_made, purpose, decision_note, next_payment_due,
+                               requested_at, decided_at, closed_at
+                        from loans where customer_id = ? order by id""", c)
+                .add("loan-repayments", """
+                        select loan_id, amount, interest, principal, remaining_after, created_at
+                        from loan_repayments where loan_id in (select id from loans where customer_id = ?)
+                        order by loan_id, id""", c)
+                .add("payees", """
+                        select id, name, account_number, created_at
+                        from payees where customer_id = ? order by id""", c)
+                .add("scheduled-payments", """
+                        select id, from_account_id, to_account_number, amount, day_of_month, reference, status,
+                               next_payment_on, last_sent_on, problem, created_at, cancelled_at
+                        from scheduled_payments where customer_id = ? order by id""", c)
+                .add("money-requests", """
+                        select id,
+                               case when requester_customer_id = ? then 'you asked' else 'you were asked' end as direction,
+                               amount, note, status, created_at, expires_at, answered_at, split_id
+                        from money_requests where requester_customer_id = ? or payer_customer_id = ? order by id""",
+                        c, c, c)
+                .add("disputes", """
+                        select id, card_transaction_id, account_transaction_id, amount, reason, details, answer, status,
+                               created_at, resolved_at
+                        from disputes where customer_id = ? order by id""", c)
+                .add("flagged-payments", """
+                        select id, transaction_id, account_id, to_account_number, amount, status, created_at, reviewed_at
+                        from payment_flags where customer_id = ? order by id""", c)
+                .add("transfer-limit", """
+                        select own_limit, staff_limit, today_limit, today_on, updated_at
+                        from customer_transfer_limits where customer_id = ?""", c)
+                .parts();
+    }
+}

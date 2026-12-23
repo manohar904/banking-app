@@ -2,8 +2,10 @@ package com.bank;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bank.auth.CustomerServiceClient;
@@ -71,6 +73,24 @@ class NewDeviceSignInIntegrationTest {
 
     @MockitoBean
     private JavaMailSender mail;
+
+    @Test
+    void aCustomersDataHasTheirSignInAndBrowsersButNoSecrets() throws Exception {
+        long customer = newCustomerId();
+        long user = newLogin(customer);
+        signedIn(user, LAPTOP, "Chrome on Windows", "This computer").andExpect(status().isNoContent());
+
+        String json = mockMvc.perform(as(gateway.forUser(user, "CUSTOMER", customer), get("/api/auth/my-data")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['sign-in'][0].email").isString())
+                .andExpect(jsonPath("$['sign-in'][0].two_step_enabled").value(false))
+                .andExpect(jsonPath("$['known-browsers'].length()").value(1))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(json).doesNotContain("password").doesNotContain(LAPTOP);
+
+        mockMvc.perform(as(gateway.forUser(0L, "STAFF", null), get("/api/auth/my-data")))
+                .andExpect(status().isForbidden());
+    }
 
     @Test
     void onlyABrowserNotSeenBeforeIsReportedAndOnlyOnce() throws Exception {

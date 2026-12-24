@@ -679,6 +679,7 @@ function customerPanel() {
     messageCustomerSection(customer),
     familySection(customer),
     paymentAddressSection(customer),
+    interestCertificateRow(customer),
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Accounts"),
       isStaff() ? el("button", { type: "button", onclick: openAccountDialog }, "New account") : null),
@@ -5795,4 +5796,33 @@ function cardControlsSection(card, controls) {
       : "Spending controls"),
     el("p", { class: "muted" }, `Spent this month: ${moneyFormat.format(controls.monthSpent)}${controls.monthlyCap != null ? ` of ${moneyFormat.format(controls.monthlyCap)}` : ""}. A purchase these stop is refused, and you get an email saying why.`),
     form);
+}
+
+/* ---------- Interest certificate ---------- */
+
+/** Interest earned in an Indian financial year (April to March), as a PDF for an income tax return. */
+function interestCertificateRow(customer) {
+  if (!state.accounts.length) return null;
+  const today = new Date();
+  const current = today.getMonth() >= 3 ? today.getFullYear() : today.getFullYear() - 1;
+  const year = el("select", { "aria-label": "Financial year" }, ...Array.from({ length: 6 }, (_, back) => {
+    const start = current - back;
+    return el("option", { value: start }, `${start}-${String((start + 1) % 100).padStart(2, "0")}${back === 0 ? " (so far)" : ""}`);
+  }));
+  // Last year's is the one a tax return needs, so it comes first once the year has turned.
+  year.value = String(current - 1);
+  const button = el("button", { type: "button" }, "Download");
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const whose = isStaff() ? `&customerId=${customer.id}` : "";
+      await download(`/api/accounts/interest-certificate?year=${year.value}${whose}`, `interest-certificate-${year.value}.pdf`);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+    button.disabled = false;
+  };
+  return el("p", { class: "notify-row" },
+    el("span", {}, el("strong", {}, "Interest certificate"), isStaff() ? " for a tax return, financial year " : " for your tax return, financial year "),
+    el("span", { class: "button-row" }, year, button));
 }

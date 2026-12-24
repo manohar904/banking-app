@@ -848,6 +848,18 @@ and `customer_transfer_limits.parent_limit`. Events: `CHILD_LINKED`, `CHILD_UNLI
 `PARENT_LIMIT` or `PARENT_LIMIT_REMOVED`. **Download my data** includes a parent's pocket money settings and the
 parent's limit.
 
+### Interest certificate
+
+For an income tax return, a customer downloads an **interest certificate** for an Indian financial year
+(1 April to 31 March) from their page: pick the year (last year's is chosen, since that is the one a return
+needs) and **Download**. The PDF lists each account the customer owns with the savings interest paid into it and
+the interest of fixed deposits paid out in that year, in the account's currency, and the total in rupees (each
+payment at its value in rupees when it was paid). It says that no tax was deducted at source, since the bank
+deducts none. The current year is marked "so far".
+
+`GET /api/accounts/interest-certificate?year=2025` in `account-service` gives 2025-26 (a customer gets their own;
+staff add `customerId=`). No migration.
+
 ### Card spending controls
 
 On a card's page, **Spending controls** let the customer (or staff) turn **online purchases**, **purchases abroad**

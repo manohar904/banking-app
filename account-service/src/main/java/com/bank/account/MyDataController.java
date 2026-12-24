@@ -122,6 +122,9 @@ class MyDataController {
                 .add("transfer-limit", """
                         select own_limit, parent_limit, staff_limit, today_limit, today_on, updated_at
                         from customer_transfer_limits where customer_id = ?""", c)
+                .add("payment-address", """
+                        select handle || '@bank' as address, account_id, created_at, updated_at
+                        from payment_addresses where customer_id = ?""", c)
                 .add("children", """
                         select child_customer_id, created_at, pocket_money_amount, pocket_money_day,
                                pocket_money_from_account_id, pocket_money_to_account_id, pocket_money_next_on,

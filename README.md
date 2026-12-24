@@ -848,6 +848,25 @@ and `customer_transfer_limits.parent_limit`. Events: `CHILD_LINKED`, `CHILD_UNLI
 `PARENT_LIMIT` or `PARENT_LIMIT_REMOVED`. **Download my data** includes a parent's pocket money settings and the
 parent's limit.
 
+### Pay by name
+
+A customer can pick a **payment name**, shown as `name@bank` (for example `ramu.k@bank`), that others pay instead
+of typing a 12-digit account number. It is set on their own page (**Pick a payment name**) with the account it
+pays into, one of their own, and can be changed or removed at any time; a changed or removed name is free for
+anyone. Names are 3 to 20 letters, digits and dots, start with a letter, ignore case, and can't be one the bank
+might seem to use (`bank`, `support`, `security` and the like). Each customer has at most one, and it goes when
+its account is closed.
+
+To pay one, type the name in a transfer's **To** box. The app looks it up and asks to confirm, showing the
+owner's first name and the first letter of their last name (`Ramu K.`), so the payer can check it is the right
+person without being given a full name; the money then goes to that account as a normal transfer, with the
+usual limits and checks. Staff see a customer's name on their page and can remove a misleading one.
+
+The API is `/api/payment-address` in `account-service`: `GET` (a customer's own; staff add `customerId=`),
+`PUT` (customers: `handle`, `accountId`), `DELETE` (the customer, or staff with `customerId=`) and
+`GET /lookup?address=` (anyone signed in). Migration V39 adds the `payment_addresses` table; events
+`PAYMENT_ADDRESS_SET` and `PAYMENT_ADDRESS_REMOVED`. **Download my data** includes it.
+
 ### Second approval
 
 Some staff actions happen only once a **second member of staff** approves them, so one person can't move large

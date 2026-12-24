@@ -1,5 +1,6 @@
 package com.bank.account.deposit;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransaction;
@@ -124,6 +125,7 @@ public class FixedDeposits {
     /** Takes the money out of the account and locks it away. Only the account's own money: never its overdraft. */
     public Deposits open(Long accountId, NewDeposit request) {
         Account account = account(accountId);
+        ExchangeRates.requireHome(account.getCurrency(), "a fixed deposit");
         BigDecimal amount = request.amount().setScale(2, RoundingMode.UNNECESSARY);
         BigDecimal rate = rates.get(request.months());
         if (rate == null) {

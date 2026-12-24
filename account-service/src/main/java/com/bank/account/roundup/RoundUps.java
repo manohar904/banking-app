@@ -1,5 +1,6 @@
 package com.bank.account.roundup;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransaction;
@@ -92,6 +93,8 @@ public class RoundUps {
         if (savings.getType() != AccountType.SAVINGS) {
             throw badRequest("Round-ups go into a savings account.");
         }
+        ExchangeRates.requireHome(account.getCurrency(), "round-ups");
+        ExchangeRates.requireHome(savings.getCurrency(), "round-ups");
         Timestamp now = Timestamp.from(clock.instant());
         jdbc.update("""
                 insert into round_ups (account_id, savings_account_id, round_to, created_at, updated_at)

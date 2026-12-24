@@ -28,9 +28,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MonthlySummaries {
 
-    /** One account's month. accountEnding is the last four digits, as in other events. */
+    /**
+     * One account's month. accountEnding is the last four digits, as in other events. Amounts are in the account's
+     * currency; moneyInInr and moneyOutInr are their value in rupees when each entry was made, for the totals.
+     */
     public record AccountMonth(String accountEnding, String type, BigDecimal moneyIn, BigDecimal moneyOut,
-            BigDecimal closingBalance) {
+            BigDecimal closingBalance, String currency, BigDecimal moneyInInr, BigDecimal moneyOutInr) {
     }
 
     private static final int BATCH = 200;
@@ -74,8 +77,8 @@ public class MonthlySummaries {
         if (accounts.isEmpty()) {
             return false;
         }
-        BigDecimal totalIn = accounts.stream().map(AccountMonth::moneyIn).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal totalOut = accounts.stream().map(AccountMonth::moneyOut).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalIn = accounts.stream().map(AccountMonth::moneyInInr).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalOut = accounts.stream().map(AccountMonth::moneyOutInr).reduce(BigDecimal.ZERO, BigDecimal::add);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("customerId", customerId);
         data.put("month", month.toString());
@@ -83,7 +86,7 @@ public class MonthlySummaries {
         data.put("moneyOut", totalOut);
         data.put("accounts", accounts.stream().map(account -> Map.of("accountEnding", account.accountEnding(),
                 "type", account.type(), "moneyIn", account.moneyIn(), "moneyOut", account.moneyOut(),
-                "closingBalance", account.closingBalance())).toList());
+                "closingBalance", account.closingBalance(), "currency", account.currency())).toList());
         events.record("MONTHLY_SUMMARY", "customer-" + customerId, data);
         return true;
     }
@@ -100,15 +103,19 @@ public class MonthlySummaries {
                        coalesce(sum(t.amount) filter (where t.type not in (%1$s)), 0),
                        coalesce(sum(t.amount) filter (where t.type in (%1$s)), 0),
                        coalesce((select l.balance_after from account_transactions l
-                                 where l.account_id = a.id and l.created_at < ? order by l.id desc limit 1), 0)
+                                 where l.account_id = a.id and l.created_at < ? order by l.id desc limit 1), 0),
+                       a.currency,
+                       coalesce(sum(t.amount_inr) filter (where t.type not in (%1$s)), 0),
+                       coalesce(sum(t.amount_inr) filter (where t.type in (%1$s)), 0)
                 from accounts a
                 left join account_transactions t on t.account_id = a.id and t.created_at >= ? and t.created_at < ?
                 where a.customer_id = ? and a.created_at < ?
-                group by a.id, a.account_number, a.type order by a.id
+                group by a.id, a.account_number, a.type, a.currency order by a.id
                 """.formatted(moneyOut), (row) -> {
                     String number = row.getString(1);
                     found.add(new AccountMonth(number.substring(number.length() - 4), row.getString(2),
-                            row.getBigDecimal(3), row.getBigDecimal(4), row.getBigDecimal(5)));
+                            row.getBigDecimal(3), row.getBigDecimal(4), row.getBigDecimal(5), row.getString(6),
+                            row.getBigDecimal(7), row.getBigDecimal(8)));
                 }, to, from, to, customerId, to);
         return found;
     }

@@ -56,8 +56,11 @@ public final class StatementPdf {
         this.title = title;
     }
 
+    /** A line in the box at the top. Left out when value is null. */
     public StatementPdf detail(String label, String value) {
-        details.add(new String[] {label, value});
+        if (value != null) {
+            details.add(new String[] {label, value});
+        }
         return this;
     }
 

@@ -34,13 +34,13 @@ class MyDataController {
         long c = Callers.customerIdOf(caller);
         return new PersonalDataExport(jdbc)
                 .add("accounts", """
-                        select id, account_number, type, nickname, balance, set_aside, overdraft_limit,
+                        select id, account_number, type, currency, nickname, balance, set_aside, overdraft_limit,
                                case when customer_id = ? then 'owner' else 'joint holder' end as you_are,
                                created_at, updated_at, next_interest_on
                         from accounts where id in %s order by id""".formatted(MY_ACCOUNTS), c, c, c)
                 .add("account-transactions", """
-                        select id, account_id, type, amount, balance_after, counterparty_account_number, transfer_id,
-                               loan_id, card_id, by_customer, created_at
+                        select id, account_id, type, amount, amount_inr, balance_after, counterparty_account_number, transfer_id,
+                               original_amount, original_currency, exchange_rate, loan_id, card_id, by_customer, created_at
                         from account_transactions where account_id in %s order by account_id, id"""
                         .formatted(MY_ACCOUNTS), c, c)
                 .add("transaction-categories", """
@@ -120,8 +120,13 @@ class MyDataController {
                         select id, transaction_id, account_id, to_account_number, amount, status, created_at, reviewed_at
                         from payment_flags where customer_id = ? order by id""", c)
                 .add("transfer-limit", """
-                        select own_limit, staff_limit, today_limit, today_on, updated_at
+                        select own_limit, parent_limit, staff_limit, today_limit, today_on, updated_at
                         from customer_transfer_limits where customer_id = ?""", c)
+                .add("children", """
+                        select child_customer_id, created_at, pocket_money_amount, pocket_money_day,
+                               pocket_money_from_account_id, pocket_money_to_account_id, pocket_money_next_on,
+                               pocket_money_problem
+                        from children where parent_customer_id = ? order by created_at""", c)
                 .parts();
     }
 }

@@ -1,5 +1,6 @@
 package com.bank.account.card;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransaction;
@@ -107,6 +108,7 @@ public class CardCashback {
         Account account = accounts.findById(accountId)
                 .filter(found -> found.getCustomerId().equals(card.getCustomerId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found."));
+        ExchangeRates.requireHome(account.getCurrency(), "cashback");
         jdbc.update("update cards set cashback_account_id = ? where id = ?", account.getId(), cardId);
         events.record("CASHBACK_ACCOUNT_SET", CardService.auditId(card), Map.of("customerId", card.getCustomerId(),
                 "accountId", accountId));
@@ -178,7 +180,8 @@ public class CardCashback {
             return accounts.findById(chosen);
         }
         return jdbc.queryForList("""
-                select id from accounts where customer_id = ? order by (type = 'CHECKING') desc, id limit 1
+                select id from accounts where customer_id = ? and currency = 'INR'
+                order by (type = 'CHECKING') desc, id limit 1
                 """, Long.class, customerId).stream().findFirst().flatMap(accounts::findById);
     }
 

@@ -379,6 +379,22 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void moneyInAnotherCurrencyIsShownWithItAndAConversionIsExplained() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"TRANSFER_RECEIVED\",\"data\":"
+                + "{\"amount\":9.90,\"balanceAfter\":19.90,\"customerId\":" + customer + ",\"accountEnding\":\"7265\","
+                + "\"currency\":\"USD\",\"originalAmount\":800.00,\"originalCurrency\":\"INR\"}}");
+        transactionEmails.sendPending();
+
+        SimpleMailMessage message = emailsTo(email).getFirst();
+        assertThat(message.getSubject()).isEqualTo("Transfer of 9.90 USD to your account ending 7265");
+        assertThat(message.getText()).contains("Sent as 800.00 INR, converted at the bank's rate.",
+                "New balance: 19.90 USD");
+    }
+
+    @Test
     void eachKindOfMovementIsWordedCorrectly() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);
@@ -977,6 +993,37 @@ class CustomerApiIntegrationTest {
             assertThat(message.getSubject()).isEqualTo("A copy of your data was downloaded");
             assertThat(message.getText()).contains("change your password now");
         });
+    }
+
+    @Test
+    void childrensAccountsAreExplainedAndTheImportantPartsAlwaysEmailed() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"CHILD_LINKED\","
+                + "\"actorRole\":\"STAFF\",\"data\":{\"customerId\":" + customer + ",\"parentCustomerId\":1}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"POCKET_MONEY_MISSED\","
+                + "\"data\":{\"customerId\":" + customer + ",\"childCustomerId\":2,\"amount\":10.00,"
+                + "\"problem\":\"Not enough money in the account ending 1234 on 2026-12-26.\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"TRANSFER_LIMIT_CHANGED\","
+                + "\"actorRole\":\"CUSTOMER\",\"data\":{\"customerId\":" + customer + ",\"change\":\"PARENT_LIMIT\","
+                + "\"dailyLimit\":50.00,\"usualLimit\":50.00}}");
+        // Pocket money paid is like a transfer: not emailed with transaction emails off.
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"POCKET_MONEY_PAID\","
+                + "\"data\":{\"customerId\":" + customer + ",\"parentCustomerId\":1,\"amount\":10.00}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "Your parent or guardian can now see your accounts",
+                "Pocket money of 10.00 was not paid",
+                "Your parent or guardian set your daily transfer limit to 50.00");
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("Not enough money in the account ending 1234"));
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("They can't move your money."));
+        assertThat(emailsTo(email)).anySatisfy(message -> assertThat(message.getText())
+                .contains("Your parent or guardian changed this in the app."));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.bank.account.scheduled;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.CustomerTransfers;
@@ -82,6 +83,7 @@ public class ScheduledPaymentService {
         Account from = accounts.findById(request.fromAccountId())
                 .filter(account -> Callers.canViewCustomer(caller, account.getCustomerId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + request.fromAccountId() + " not found."));
+        ExchangeRates.requireHome(from.getCurrency(), "scheduled payments");
         Account to = accounts.findByAccountNumber(request.toAccountNumber())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "No account has the number " + request.toAccountNumber() + "."));

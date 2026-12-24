@@ -70,6 +70,20 @@ public class AccountTransaction {
     @Column(updatable = false)
     private Long cardId;
 
+    /**
+     * On the arriving side of a transfer between currencies: what was sent, in which currency, and the rate the
+     * customer got (margin included). Empty otherwise. amount_inr, the entry's value in rupees, is filled in by
+     * the database.
+     */
+    @Column(updatable = false, precision = 19, scale = 2)
+    private BigDecimal originalAmount;
+
+    @Column(updatable = false, length = 3)
+    private String originalCurrency;
+
+    @Column(updatable = false, precision = 19, scale = 8)
+    private BigDecimal exchangeRate;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -85,6 +99,14 @@ public class AccountTransaction {
         this.counterpartyAccountNumber = counterpartyAccountNumber;
         this.byCustomer = sentBy != null;
         this.sentByCustomerId = sentBy;
+    }
+
+    /** Marks the arriving side of a transfer between currencies with what was sent, and at which rate. */
+    public AccountTransaction convertedFrom(BigDecimal sent, String currency, BigDecimal rate) {
+        this.originalAmount = sent;
+        this.originalCurrency = currency;
+        this.exchangeRate = rate;
+        return this;
     }
 
     /** A loan paid out or repaid. As with the constructor below, call after the balance has changed. */

@@ -133,7 +133,7 @@ public class PaymentFlags {
         List<Reason> reasons = new ArrayList<>();
         Timestamp since = Timestamp.from(clock.instant().minus(USUAL_OVER));
         Map<String, Object> usual = jdbc.queryForMap("""
-                select count(*) as n, avg(t.amount) as average from account_transactions t
+                select count(*) as n, avg(t.amount_inr) as average from account_transactions t
                 join accounts a on a.id = t.account_id
                 where a.customer_id = ? and t.type = 'TRANSFER_OUT' and t.by_customer and t.id <> ?
                   and t.created_at >= ?

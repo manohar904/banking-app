@@ -33,11 +33,12 @@ public class TransferLimits {
      * on a day without a limit for today only. staffLimit, todayLimit and ownLimit are null when not set.
      */
     public record Limits(BigDecimal dailyLimit, BigDecimal usualLimit, BigDecimal bankLimit, BigDecimal staffLimit,
-            BigDecimal todayLimit, BigDecimal ownLimit, BigDecimal maxLimit) {
+            BigDecimal todayLimit, BigDecimal ownLimit, BigDecimal parentLimit, BigDecimal maxLimit) {
     }
 
-    private record Row(BigDecimal staffLimit, BigDecimal todayLimit, LocalDate todayOn, BigDecimal ownLimit) {
-        static final Row NONE = new Row(null, null, null, null);
+    private record Row(BigDecimal staffLimit, BigDecimal todayLimit, LocalDate todayOn, BigDecimal ownLimit,
+            BigDecimal parentLimit) {
+        static final Row NONE = new Row(null, null, null, null, null);
     }
 
     private final JdbcTemplate jdbc;
@@ -70,9 +71,12 @@ public class TransferLimits {
         if (row.ownLimit() != null) {
             usual = usual.min(row.ownLimit());
         }
+        if (row.parentLimit() != null) {
+            usual = usual.min(row.parentLimit());
+        }
         boolean forToday = row.todayOn() != null && row.todayOn().equals(LocalDate.now(clock));
         return new Limits(forToday ? row.todayLimit() : usual, usual, bankLimit, row.staffLimit(),
-                forToday ? row.todayLimit() : null, row.ownLimit(), maxLimit);
+                forToday ? row.todayLimit() : null, row.ownLimit(), row.parentLimit(), maxLimit);
     }
 
     /** Staff only. todayOnly: just for today, after which the usual limit is back. */
@@ -99,6 +103,9 @@ public class TransferLimits {
     public Limits setOwn(Long customerId, BigDecimal limit) {
         Row row = row(customerId);
         BigDecimal allowed = row.staffLimit() != null ? row.staffLimit() : bankLimit;
+        if (row.parentLimit() != null) {
+            allowed = allowed.min(row.parentLimit());
+        }
         if (limit.compareTo(allowed) > 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You can only lower your limit, to at most "
                     + allowed.toPlainString() + ". To raise it, ask the bank through Help.");
@@ -110,6 +117,30 @@ public class TransferLimits {
     public Limits removeOwn(Long customerId) {
         upsert(customerId, "own_limit = null");
         return changed(customerId, "OWN_LIMIT_REMOVED");
+    }
+
+    /**
+     * A child's parent sets a lower limit for them. Like the child's own, it can't be above what the bank or staff
+     * allow; unlike it, the child can't remove it.
+     */
+    public Limits setByParent(Long childCustomerId, BigDecimal limit) {
+        Row row = row(childCustomerId);
+        BigDecimal allowed = row.staffLimit() != null ? row.staffLimit() : bankLimit;
+        if (limit.compareTo(allowed) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A child's limit can only be lower than the bank's, at most " + allowed.toPlainString() + ".");
+        }
+        upsert(childCustomerId, "parent_limit = ?", limit);
+        return changed(childCustomerId, "PARENT_LIMIT");
+    }
+
+    /** Removes the parent's limit, if there is one: by the parent, or when the child is no longer linked to them. */
+    public Limits removeByParent(Long childCustomerId) {
+        if (row(childCustomerId).parentLimit() == null) {
+            return limits(childCustomerId);
+        }
+        upsert(childCustomerId, "parent_limit = null");
+        return changed(childCustomerId, "PARENT_LIMIT_REMOVED");
     }
 
     private Limits changed(Long customerId, String change) {
@@ -138,9 +169,10 @@ public class TransferLimits {
 
     private Row row(Long customerId) {
         List<Row> rows = jdbc.query("""
-                select staff_limit, today_limit, today_on, own_limit from customer_transfer_limits where customer_id = ?
+                select staff_limit, today_limit, today_on, own_limit, parent_limit from customer_transfer_limits
+                where customer_id = ?
                 """, (result, number) -> new Row(result.getBigDecimal(1), result.getBigDecimal(2),
-                        result.getObject(3, LocalDate.class), result.getBigDecimal(4)), customerId);
+                        result.getObject(3, LocalDate.class), result.getBigDecimal(4), result.getBigDecimal(5)), customerId);
         return rows.isEmpty() ? Row.NONE : rows.get(0);
     }
 }

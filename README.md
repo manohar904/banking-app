@@ -819,6 +819,62 @@ messages up to 2000. Deleting a customer deletes their questions. Events and the
 ids (`HELP_REQUEST_OPENED`, `HELP_MESSAGE_SENT`, `HELP_REQUEST_CLOSED`, with the question as `help-<id>`),
 never what was written.
 
+### Children's accounts
+
+A child is a customer like any other, with their own sign-in and accounts. On the child's page, staff link them to a
+parent or guardian (**Family**, then the parent's customer number). The parent then sees **Your children** on their
+own page:
+
+- **See, not move.** The child's own accounts with their balances, and the latest entries of each. The parent can't
+  open the child's accounts or move their money; only the child can.
+- **Pocket money.** Every week on a chosen day, from one of the parent's accounts (joint ones too) into one of the
+  child's, up to `bank.children.max-pocket-money` (500.00). A job checks every hour, at 20 minutes past. If the
+  parent's account hasn't enough that day, nothing is paid that week and the parent is told, always (also by email);
+  weeks missed while the service was down are paid once, not once each.
+- **A lower daily limit.** The parent can set the most the child can send by transfer in a day, below the bank's (or
+  staff's) limit. The child can't remove it or set their own above it. Staff can still raise it for one day.
+
+Children can't have credit cards, loans or overdrafts: staff can't link a customer who has one, and none can be
+given to a child. A child has one parent here, can't be a parent, and a parent can't be someone's child. A customer
+linked either way can't be deleted until staff **Unlink** them, which stops pocket money and removes the parent's
+limit.
+
+The child is always told when they are linked or unlinked; pocket money received is a normal message, like a
+transfer. The API is `/api/children` in `account-service`: `GET` (a customer's own family; staff add `customerId=`),
+`POST` and `DELETE /{childId}` (staff), `GET /{childId}/accounts/{accountId}/transactions` (the parent or staff), and
+`PUT`/`DELETE /{childId}/pocket-money` and `/{childId}/limit` (the parent). Migration V36 adds the `children` table
+and `customer_transfer_limits.parent_limit`. Events: `CHILD_LINKED`, `CHILD_UNLINKED`, `POCKET_MONEY_SET`,
+`POCKET_MONEY_STOPPED`, `POCKET_MONEY_PAID`, `POCKET_MONEY_MISSED`, and `TRANSFER_LIMIT_CHANGED` with
+`PARENT_LIMIT` or `PARENT_LIMIT_REMOVED`. **Download my data** includes a parent's pocket money settings and the
+parent's limit.
+
+### Foreign currency accounts
+
+The bank's own currency is INR: every amount from before this, and every account opened without saying otherwise,
+is in rupees. Staff can also open checking or savings accounts in **USD, EUR, GBP or AED** (**New account**,
+then the currency), once that currency has a rate. Every amount of an account is in its currency, and the app,
+emails, statements, CSV exports and receipts show the code next to amounts that are not in rupees.
+
+**Rates are set by staff.** The **Exchange rates** tile shows how many rupees one unit of each currency is worth;
+staff change it there (`PUT /api/exchange-rates/{currency}`), and a new rate applies from then on. There is no
+outside rate service. A rate can't be removed, so every foreign account always has one.
+
+**Converting.** Money sent between accounts in different currencies arrives converted at the staff rate less the
+bank's margin (`CURRENCY_MARGIN_PERCENT`, 1.00%), rounded down to the cent. Before sending, the app asks
+`GET /api/exchange-rates/quote` and shows what will arrive and the rate, margin included, for the customer to
+confirm. The arriving entry keeps what was sent, its currency and the rate (`originalAmount`, `originalCurrency`,
+`exchangeRate`).
+
+**Limits stay in rupees.** The daily transfer limit, the new-payee limit, the amount that needs an emailed code and
+unusual-payment checks all count an amount at its value in rupees (the staff rate, no margin). Each entry stores
+that value (`account_transactions.amount_inr`, filled in by the database when it is written), so totals across
+accounts (limits, the staff dashboard, the interest report, monthly summary totals) add up correctly; the dashboard
+counts foreign balances at today's rates.
+
+Only rupee accounts can have loans, credit card payments or cashback, overdrafts, fixed deposits, round-ups,
+scheduled payments, money requests or pocket money. Migration V37 adds `accounts.currency`, the `exchange_rates`
+table, and the rupee value and conversion details on each entry.
+
 ### Download my data
 
 A customer can download everything the bank holds about them: **Download my data** at the top of the page gives a

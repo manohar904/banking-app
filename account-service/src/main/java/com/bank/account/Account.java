@@ -72,7 +72,16 @@ public class Account {
     @Column(nullable = false, precision = 19, scale = MONEY_SCALE)
     private BigDecimal overdraftLimit;
 
+    /** INR, the bank's own currency, or one of the foreign ones in ExchangeRates. Never changes. */
+    @Column(nullable = false, updatable = false, length = 3)
+    private String currency;
+
     public Account(Long customerId, String accountNumber, AccountType type) {
+        this(customerId, accountNumber, type, "INR");
+    }
+
+    public Account(Long customerId, String accountNumber, AccountType type, String currency) {
+        this.currency = currency;
         this.customerId = customerId;
         this.accountNumber = accountNumber;
         this.type = type;

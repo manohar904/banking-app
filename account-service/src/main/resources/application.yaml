@@ -135,6 +135,16 @@ bank:
     # Pays out the ones that have matured. Checked every hour, at 35 minutes past.
     enabled: true
     cron: "0 35 * * * *"
+  currency:
+    # The bank's margin on money converted between currencies, in percent, built into the rate the customer gets.
+    # Rates themselves are set by staff in the app (Exchange rates).
+    margin-percent: ${CURRENCY_MARGIN_PERCENT:1.00}
+  children:
+    # The most a parent can pay a child as weekly pocket money.
+    max-pocket-money: 500.00
+    # Pays pocket money that is due. Checked every hour, at 20 minutes past.
+    enabled: true
+    cron: "0 20 * * * *"
   monthly-summary:
     # On the first of each month every customer is sent a summary of the month before (by email if they
     # have transaction emails on, and in the app). Checked every hour, at 55 minutes past.

@@ -835,3 +835,19 @@ button.tile-report:hover:not(:disabled) { background: var(--positive-soft); }
 .status-day-some { background: #d97706; }
 .status-day-bad { background: var(--danger); }
 .status-day-none { background: var(--border); }
+
+/* Children's accounts: a family's short lists (children, a child's accounts and latest entries). */
+.plain-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.plain-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.plain-list > li.notify-row { margin-top: 0; padding: 10px 14px; }
+
+/* Currencies: the staff exchange rates tile and dialog. */
+.tile-rates { background: var(--positive-soft); color: var(--positive); }
+button.tile-rates:hover:not(:disabled) { background: var(--positive-soft); }
+.rates-dialog .money-form { margin-top: 12px; align-items: center; }

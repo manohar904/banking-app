@@ -333,6 +333,12 @@ class GatewayTest {
         assertThat(accounts.lastPath.get()).isEqualTo("/api/loans/4");
         browser.get("/api/cards?customerId=2");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/cards?customerId=2");
+        browser.get("/api/children");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/children");
+        browser.get("/api/children/5/accounts/6/transactions");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/children/5/accounts/6/transactions");
+        browser.get("/api/exchange-rates");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/exchange-rates");
         browser.get("/api/dashboard");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/dashboard");
         browser.get("/api/reports/interest-and-fees?year=2026");

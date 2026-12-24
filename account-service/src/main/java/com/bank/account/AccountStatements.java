@@ -72,6 +72,7 @@ public class AccountStatements {
         StatementPdf pdf = new StatementPdf("Account statement");
         customerService.nameOf(account.getCustomerId()).ifPresent(name -> pdf.detail("Name", name));
         pdf.detail("Account", account.getAccountNumber() + " (" + typeName(account.getType()) + ")")
+                .detail("Currency", "INR".equals(account.getCurrency()) ? null : account.getCurrency())
                 .detail("Period", StatementPdf.day(month.atDay(1)) + " to " + StatementPdf.day(lastDay)
                         + (soFar ? " (month so far)" : ""))
                 .detail("Made on", StatementPdf.day(LocalDate.now(clock)))
@@ -130,6 +131,7 @@ public class AccountStatements {
         customerService.nameOf(account.getCustomerId()).ifPresent(name -> pdf.detail("Name", name));
         LocalDate lastDay = soFar ? today : LocalDate.of(year, 12, 31);
         pdf.detail("Account", account.getAccountNumber() + " (" + typeName(account.getType()) + ")")
+                .detail("Currency", "INR".equals(account.getCurrency()) ? null : account.getCurrency())
                 .detail("Period", StatementPdf.day(LocalDate.of(year, 1, 1)) + " to " + StatementPdf.day(lastDay)
                         + (soFar ? " (year so far)" : ""))
                 .detail("Made on", StatementPdf.day(today))
@@ -212,8 +214,14 @@ public class AccountStatements {
         customerService.nameOf(person).ifPresent(name -> pdf.detail(sent ? "Sent by" : "Received by", name));
         pdf.detail("From account", sent ? own : other)
                 .detail("To account", sent ? other : own)
-                .summary("Amount", StatementPdf.money(entry.getAmount()))
-                .summary("Status", "Completed")
+                .summary("Amount", StatementPdf.money(entry.getAmount())
+                        + ("INR".equals(account.getCurrency()) ? "" : " " + account.getCurrency()));
+        if (entry.getOriginalCurrency() != null) {
+            pdf.summary("Sent as", StatementPdf.money(entry.getOriginalAmount()) + " " + entry.getOriginalCurrency())
+                    .summary("Rate", "1 " + entry.getOriginalCurrency() + " = " + entry.getExchangeRate().stripTrailingZeros()
+                            .toPlainString() + " " + account.getCurrency() + ", the bank's margin included");
+        }
+        pdf.summary("Status", "Completed")
                 .footnote("The money moved at the time shown. If anything here looks wrong, please contact the bank"
                         + " through Help and give the reference.");
         return new File("receipt-" + at.toLocalDate() + "-" + transactionId + ".pdf", pdf.toBytes());
@@ -226,7 +234,10 @@ public class AccountStatements {
     public File csvForMonth(Long accountId, YearMonth asked) {
         Month statement = month(accountId, asked);
         ZoneId zone = clock.getZone();
-        StatementCsv csv = new StatementCsv("Date", "Time", "Description", "Money out", "Money in", "Balance");
+        // Rupee accounts as before; another currency is named in the amount columns.
+        String currency = statement.account().getCurrency();
+        String in = "INR".equals(currency) ? "" : " (" + currency + ")";
+        StatementCsv csv = new StatementCsv("Date", "Time", "Description", "Money out" + in, "Money in" + in, "Balance" + in);
         for (AccountTransaction entry : statement.entries()) {
             boolean isOut = MONEY_OUT.contains(entry.getType());
             var at = entry.getCreatedAt().atZone(zone);
@@ -324,7 +335,8 @@ public class AccountStatements {
             case DEPOSIT -> "Deposit";
             case WITHDRAWAL -> "Withdrawal";
             case TRANSFER_OUT -> "Transfer to " + entry.getCounterpartyAccountNumber();
-            case TRANSFER_IN -> "Transfer from " + entry.getCounterpartyAccountNumber();
+            case TRANSFER_IN -> "Transfer from " + entry.getCounterpartyAccountNumber() + (entry.getOriginalCurrency() == null
+                    ? "" : " (sent as " + entry.getOriginalAmount().toPlainString() + " " + entry.getOriginalCurrency() + ")");
             case LOAN_PAYOUT -> "Loan paid out";
             case LOAN_REPAYMENT -> "Loan repayment";
             case CARD_PAYMENT -> "Credit card payment";

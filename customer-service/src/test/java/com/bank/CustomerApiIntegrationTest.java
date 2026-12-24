@@ -395,6 +395,23 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aPurchaseTheCardsControlsRefusedIsAlwaysEmailedWithWhy() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        setTransactionEmails(asStaff(put("/api/customers/{id}/transaction-emails", customer)), false);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"CARD_PURCHASE_BLOCKED\",\"data\":"
+                + "{\"customerId\":" + customer + ",\"amount\":25.00,\"accountEnding\":\"4242\","
+                + "\"reason\":\"Online purchases are turned off for this card.\"}}");
+        transactionEmails.sendPending();
+
+        SimpleMailMessage message = emailsTo(email).getFirst();
+        assertThat(message.getSubject()).isEqualTo("A purchase of 25.00 on your card ending 4242 was refused");
+        assertThat(message.getText()).contains("Online purchases are turned off for this card.",
+                "freeze the card in the app now");
+    }
+
+    @Test
     void eachKindOfMovementIsWordedCorrectly() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

@@ -23,9 +23,17 @@ public final class CardDtos {
     public record NewLimit(@NotNull @DecimalMin("0.01") @Digits(integer = 17, fraction = 2) BigDecimal creditLimit) {
     }
 
+    /** channel: IN_STORE when left out. international: bought abroad; false when left out. */
     public record Purchase(
             @NotNull @DecimalMin("0.01") @Digits(integer = 17, fraction = 2) BigDecimal amount,
-            @NotBlank @Size(max = 100) String merchant) {
+            @NotBlank @Size(max = 100) String merchant,
+            CardControls.Channel channel,
+            Boolean international) {
+    }
+
+    /** monthlyCap: null for none. */
+    public record SetControls(boolean online, boolean international, boolean contactless,
+            @DecimalMin("0.01") @Digits(integer = 17, fraction = 2) BigDecimal monthlyCap) {
     }
 
     public record Payment(

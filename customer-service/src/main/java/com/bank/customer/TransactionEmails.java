@@ -65,6 +65,7 @@ public class TransactionEmails {
                 || message.type().equals(TransactionMessages.TRANSFER_LIMIT)
                 || TransactionMessages.HELP.contains(message.type())
                 || message.type().equals(TransactionMessages.DATA_DOWNLOADED)
+                || message.type().equals(TransactionMessages.CARD_BLOCKED)
                 || TransactionMessages.CHILDREN_ALWAYS.contains(message.type())
                 || message.type().equals(TransactionMessages.NEW_DEVICE)
                 || TransactionMessages.CARD_SECURITY.contains(message.type());

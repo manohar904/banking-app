@@ -11,6 +11,7 @@ import com.bank.account.card.CardDtos.IssueCard;
 import com.bank.account.card.CardDtos.NewLimit;
 import com.bank.account.card.CardDtos.Payment;
 import com.bank.account.card.CardDtos.Purchase;
+import com.bank.account.card.CardDtos.SetControls;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
@@ -82,7 +83,23 @@ public class CardController {
     /** Staff only. */
     @PostMapping("/{id}/purchases")
     public CardResponse purchase(@PathVariable Long id, @Valid @RequestBody Purchase purchase) {
-        return cards.purchase(id, purchase.amount(), purchase.merchant());
+        return cards.purchase(id, purchase.amount(), purchase.merchant(),
+                purchase.channel() == null ? CardControls.Channel.IN_STORE : purchase.channel(),
+                Boolean.TRUE.equals(purchase.international()));
+    }
+
+    /** The card's spending controls, with what it has spent this month. */
+    @GetMapping("/{id}/controls")
+    public CardControls.Controls controls(Authentication caller, @PathVariable Long id) {
+        return cards.controls(caller, id);
+    }
+
+    /** The customer for their own card, or staff. */
+    @PutMapping("/{id}/controls")
+    public CardControls.Controls setControls(Authentication caller, @PathVariable Long id,
+            @Valid @RequestBody SetControls request) {
+        return cards.setControls(caller, id, request.online(), request.international(), request.contactless(),
+                request.monthlyCap());
     }
 
     /** One statement as a PDF, to save. */

@@ -55,6 +55,9 @@ final class TransactionMessages {
      */
     static final String DATA_DOWNLOADED = "PERSONAL_DATA_DOWNLOADED";
 
+    /** Published by account-service when a card's own controls refused a purchase. Always sent: it may be fraud. */
+    static final String CARD_BLOCKED = "CARD_PURCHASE_BLOCKED";
+
     /**
      * Published by account-service for children's accounts. Always sent: a child is told when a parent can see their
      * accounts, or no longer can, and a parent when pocket money could not be paid. Pocket money paid is a normal
@@ -129,6 +132,9 @@ final class TransactionMessages {
         }
         if (type.equals(DATA_DOWNLOADED)) {
             return dataDownloaded(event, data);
+        }
+        if (type.equals(CARD_BLOCKED)) {
+            return cardBlocked(event, data);
         }
         if (CHILDREN_ALWAYS.contains(type) || type.equals(POCKET_MONEY_PAID)) {
             return children(event, type, data);
@@ -394,6 +400,19 @@ final class TransactionMessages {
                     : null;
             default -> null;
         };
+    }
+
+    /** A purchase the card's controls stopped, and why. */
+    private static Message cardBlocked(JsonNode event, JsonNode data) {
+        if (!data.has("customerId") || !data.path("amount").isNumber()) {
+            return null;
+        }
+        return new Message(event.path("eventId").asString(), CARD_BLOCKED, data.path("customerId").asLong(),
+                "A purchase of " + money(data.path("amount")) + " on your card ending "
+                        + data.path("accountEnding").asString("") + " was refused",
+                data.path("reason").asString("Your card's controls stopped it.") + "\n"
+                        + "If this was you, you can change the card's controls in the app.\n"
+                        + "If it was not, freeze the card in the app now.\n");
     }
 
     /** A copy of everything the bank holds about the customer was downloaded. */

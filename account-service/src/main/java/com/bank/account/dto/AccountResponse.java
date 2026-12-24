@@ -13,7 +13,8 @@ import java.util.List;
  * earns, or the rate a checking account's overdraft costs. nickname is the name the customer gave the account,
  * or null. setAside is the part of the balance in savings pots; overdraftLimit how far below zero a checking
  * account may go; available what can be taken out, counting both. jointHolderIds are the other customers who
- * hold it (filled in when accounts are read; null otherwise).
+ * hold it (filled in when accounts are read; null otherwise). currency is INR or a foreign currency (ExchangeRates);
+ * every amount of the account is in it.
  */
 public record AccountResponse(
         Long id,
@@ -29,7 +30,8 @@ public record AccountResponse(
         BigDecimal setAside,
         BigDecimal overdraftLimit,
         BigDecimal available,
-        List<Long> jointHolderIds) {
+        List<Long> jointHolderIds,
+        String currency) {
 
     public static AccountResponse from(Account account) {
         return new AccountResponse(
@@ -46,17 +48,18 @@ public record AccountResponse(
                 account.getSetAside(),
                 account.getOverdraftLimit(),
                 account.available(),
-                null);
+                null,
+                account.getCurrency());
     }
 
     public AccountResponse withAnnualInterestRate(BigDecimal rate) {
         return new AccountResponse(id, accountNumber, type, balance, customerId, createdAt, updatedAt, nextInterestOn,
-                rate, nickname, setAside, overdraftLimit, available, jointHolderIds);
+                rate, nickname, setAside, overdraftLimit, available, jointHolderIds, currency);
     }
 
     /** The other customers who hold the account with its owner; an empty list when it is not joint. */
     public AccountResponse withJointHolders(List<Long> holders) {
         return new AccountResponse(id, accountNumber, type, balance, customerId, createdAt, updatedAt, nextInterestOn,
-                annualInterestRate, nickname, setAside, overdraftLimit, available, List.copyOf(holders));
+                annualInterestRate, nickname, setAside, overdraftLimit, available, List.copyOf(holders), currency);
     }
 }

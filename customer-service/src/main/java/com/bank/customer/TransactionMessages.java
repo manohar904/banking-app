@@ -144,9 +144,9 @@ final class TransactionMessages {
         if (data.path("amount").decimalValue().signum() == 0) {
             return null; // A statement with nothing owed needs no message.
         }
-        String title = headline.formatted(money(data.path("amount")), data.path("accountEnding").asString());
+        String title = headline.formatted(inCurrency(money(data.path("amount")), data), data.path("accountEnding").asString());
         return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(), title,
-                afterwards(data));
+                conversion(data) + afterwards(data));
     }
 
     /**
@@ -277,16 +277,21 @@ final class TransactionMessages {
             String type = account.path("type").asString("");
             String kind = type.isEmpty() ? "Account" : type.charAt(0) + type.substring(1).toLowerCase(Locale.ROOT);
             detail.append(kind).append(" account ending ").append(account.path("accountEnding").asString(""))
-                    .append(": in ").append(money(account.path("moneyIn")))
-                    .append(", out ").append(money(account.path("moneyOut")))
-                    .append(", balance at the end of the month ").append(money(account.path("closingBalance")))
+                    .append(": in ").append(inCurrency(money(account.path("moneyIn")), account))
+                    .append(", out ").append(inCurrency(money(account.path("moneyOut")), account))
+                    .append(", balance at the end of the month ")
+                    .append(inCurrency(money(account.path("closingBalance")), account))
                     .append("\n");
         });
         if (detail.isEmpty()) {
             return null;
         }
+        boolean foreign = false;
+        for (JsonNode account : data.path("accounts")) {
+            foreign |= !account.path("currency").asString("INR").equals("INR");
+        }
         detail.append("In total: ").append(money(data.path("moneyIn"))).append(" in and ")
-                .append(money(data.path("moneyOut"))).append(" out.\n")
+                .append(money(data.path("moneyOut"))).append(foreign ? " out, in INR.\n" : " out.\n")
                 .append("Your statements for the month are on each account's page in the app.\n");
         return new Message(event.path("eventId").asString(), MONTHLY_SUMMARY, data.path("customerId").asLong(),
                 "Your summary for " + month, detail.toString());
@@ -448,6 +453,21 @@ final class TransactionMessages {
      * Where things stand now: an account's new balance, or for a card purchase what is owed on the card.
      * An event with neither still gets its message, just without this part. Each line ends in a newline.
      */
+    /** An amount with its currency, when that is not INR (amounts from before currencies were added have none). */
+    private static String inCurrency(String amount, JsonNode data) {
+        String currency = data.path("currency").asString("INR");
+        return currency.equals("INR") ? amount : amount + " " + currency;
+    }
+
+    /** For money that arrived from an account in another currency: what was sent. */
+    private static String conversion(JsonNode data) {
+        if (!data.path("originalAmount").isNumber() || !data.has("originalCurrency")) {
+            return "";
+        }
+        return "Sent as " + money(data.path("originalAmount")) + " " + data.path("originalCurrency").asString()
+                + ", converted at the bank's rate.\n";
+    }
+
     private static String afterwards(JsonNode data) {
         if (data.path("minimumPayment").isNumber() && data.has("dueOn")) {
             String interest = data.path("interest").isNumber() && data.path("interest").decimalValue().signum() > 0
@@ -473,7 +493,7 @@ final class TransactionMessages {
                         + money(data.path("interest")) + " in interest"
                         + (data.path("early").asBoolean(false) ? ", at the lower rate for closing it early" : "") + ".\n";
             }
-            return fixedDeposit + "New balance: " + money(data.path("balanceAfter")) + "\n";
+            return fixedDeposit + "New balance: " + inCurrency(money(data.path("balanceAfter")), data) + "\n";
         }
         if (data.path("owedAfter").isNumber()) {
             return "Now owed on the card: " + money(data.path("owedAfter")) + "\n";

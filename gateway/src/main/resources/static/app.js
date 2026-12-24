@@ -196,6 +196,9 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", tim
 const titleCase = (word) => word.charAt(0) + word.slice(1).toLowerCase();
 /** The name the customer gave an account, or its type ("Checking") when it has none. */
 const accountName = (account) => account.nickname || titleCase(account.type);
+/** An amount with its account's currency code, when that is not rupees, the bank's own currency. */
+const inCurrency = (value, account) =>
+  `${moneyFormat.format(value)}${account?.currency && account.currency !== "INR" ? ` ${account.currency}` : ""}`;
 
 let toastTimer;
 function toast(message, kind = "success") {
@@ -454,6 +457,8 @@ function welcomePanel() {
         el("strong", {}, "Flagged payments"), el("span", {}, "Check transfers that looked unusual.")),
       el("button", { type: "button", class: "welcome-tile tile-disputes", onclick: () => openDisputeBoard() },
         el("strong", {}, "Disputes"), el("span", {}, "Decide on payments customers reported.")),
+      el("button", { type: "button", class: "welcome-tile tile-rates", onclick: () => openExchangeRates() },
+        el("strong", {}, "Exchange rates"), el("span", {}, "Set the rates for USD, EUR, GBP and AED.")),
       el("button", { type: "button", class: "welcome-tile tile-dashboard", onclick: () => openDashboard() },
         el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing.")),
       el("button", { type: "button", class: "welcome-tile tile-report", onclick: () => openReport() },
@@ -648,7 +653,7 @@ function customerPanel() {
       el("span", { class: "account-icon", "aria-hidden": "true" }, account.type.charAt(0)),
       el("span", {}, accountName(account), isJoint(account) ? el("span", { class: "badge badge-off joint-badge" }, "Joint") : null,
         el("small", { class: "number muted" }, account.accountNumber))),
-    el("span", { class: "money" }, moneyFormat.format(account.balance)))));
+    el("span", { class: "money" }, inCurrency(account.balance, account)))));
 
   return el("div", { class: "panel" },
     el("div", { class: "panel-head" },
@@ -823,7 +828,10 @@ function otherAccountText(number) {
 
 function entryLabel(entry) {
   if (entry.type === "TRANSFER_OUT") return `Transfer to ${otherAccountText(entry.counterpartyAccountNumber)}`;
-  if (entry.type === "TRANSFER_IN") return `Transfer from ${otherAccountText(entry.counterpartyAccountNumber)}`;
+  if (entry.type === "TRANSFER_IN") {
+    return `Transfer from ${otherAccountText(entry.counterpartyAccountNumber)}${entry.originalCurrency
+      ? ` (sent as ${moneyFormat.format(entry.originalAmount)} ${entry.originalCurrency})` : ""}`;
+  }
   if (entry.type === "LOAN_PAYOUT") return "Loan paid in";
   if (entry.type === "LOAN_REPAYMENT") return "Loan repayment";
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
@@ -1635,6 +1643,15 @@ function accountPanel() {
     try {
       // Sent as a string, because a JSON number could lose cents as a JavaScript double.
       if (operation === "transfer") {
+        // Between currencies, what will arrive and the rate are shown before anything is sent.
+        const quote = await api(`/api/exchange-rates/quote?fromAccountId=${account.id}&toAccountNumber=${toAccountNumber}&amount=${value}`);
+        if (quote.fromCurrency !== quote.toCurrency) {
+          confirmConversion(account, toAccountNumber, quote, value);
+          deposit.disabled = false;
+          withdraw.disabled = false;
+          transfer.disabled = false;
+          return;
+        }
         await sendTransfer(account.id, { toAccountNumber, amount: value });
       } else {
         await api(`/api/accounts/${account.id}/${operation}`, { method: "POST", body: { amount: value } });
@@ -1666,8 +1683,8 @@ function accountPanel() {
         entry.type === "TRANSFER_OUT" && !state.accounts.some((own) => own.accountNumber === entry.counterpartyAccountNumber)
           ? reportButton("TRANSFER", entry, entryLabel(entry)) : null)),
       el("td", { class: `right number${isCredit ? " credit" : ""}` },
-        `${isCredit ? "+" : "−"}${moneyFormat.format(entry.amount)}`),
-      el("td", { class: "right number" }, moneyFormat.format(entry.balanceAfter)));
+        `${isCredit ? "+" : "−"}${inCurrency(entry.amount, account)}`),
+      el("td", { class: "right number" }, inCurrency(entry.balanceAfter, account)));
   });
 
   return el("div", { class: "panel" },
@@ -1683,10 +1700,10 @@ function accountPanel() {
         isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null)),
     el("div", { class: `balance-card balance-${account.type.toLowerCase()}` },
       el("p", { class: "balance-label" }, "Balance"),
-      el("p", { class: "balance money" }, moneyFormat.format(account.balance)),
+      el("p", { class: "balance money" }, inCurrency(account.balance, account)),
       Number(account.setAside) > 0
         ? el("p", { class: "balance-label" },
-          `${moneyFormat.format(account.available)} available · ${moneyFormat.format(account.setAside)} in pots`)
+          `${inCurrency(account.available, account)} available · ${inCurrency(account.setAside, account)} in pots`)
         : null,
       Number(account.overdraftLimit) > 0
         ? el("p", { class: "balance-label" },
@@ -4718,7 +4735,7 @@ $("account-form").onsubmit = (event) => {
   submitDialog($("account-dialog"), form, async () => {
     const created = await api("/api/accounts", {
       method: "POST",
-      body: { customerId: state.customer.id, type: form.elements.type.value },
+      body: { customerId: state.customer.id, type: form.elements.type.value, currency: form.elements.currency.value },
     });
     await selectCustomer(state.customer.id);
     await selectAccount(created.id);
@@ -5272,7 +5289,7 @@ function childCard(child) {
   const history = state.childHistory?.childId === child.customerId ? state.childHistory : null;
   const accounts = child.accounts.map((account) => el("li", {},
     el("span", { class: "account-name" }, accountName(account), el("small", { class: "number muted" }, account.accountNumber)),
-    el("span", { class: "money" }, moneyFormat.format(account.balance)),
+    el("span", { class: "money" }, inCurrency(account.balance, account)),
     el("button", { type: "button", onclick: () => showChildHistory(child, account) }, "History")));
   return el("div", { class: "goal" },
     el("div", { class: "goal-head" }, el("h3", {}, name)),
@@ -5402,4 +5419,66 @@ function childLimitForm(child, name) {
     form,
     remove ? el("div", { class: "button-row" }, remove) : null,
     error);
+}
+
+/* ---------- Currencies ---------- */
+
+/** A transfer between accounts in different currencies: says what arrives, and at which rate, before sending. */
+function confirmConversion(account, toAccountNumber, quote, amount) {
+  const rate = Number(quote.rate).toLocaleString(undefined, { maximumSignificantDigits: 6 });
+  openConfirm("Send with currency conversion",
+    `${otherAccountText(toAccountNumber)} will get ${moneyFormat.format(quote.converted)} ${quote.toCurrency} for your ${moneyFormat.format(quote.amount)} ${quote.fromCurrency}. That is 1 ${quote.fromCurrency} = ${rate} ${quote.toCurrency}, including the bank's ${Number(quote.marginPercent)}% margin.`,
+    async () => {
+      await sendTransfer(account.id, { toAccountNumber, amount });
+      toast("Transfer completed.");
+      await selectAccount(account.id);
+    }, "Send");
+}
+
+/** Staff set how many rupees one unit of each foreign currency is worth. */
+async function openExchangeRates() {
+  let rates;
+  try {
+    rates = await api("/api/exchange-rates");
+  } catch (error) {
+    toast(error.message, "error");
+    return;
+  }
+  const dialog = el("dialog", { class: "rates-dialog" });
+  const rows = rates.rates.map((rate) => {
+    const input = el("input", { inputmode: "decimal", autocomplete: "off", value: rate.inrPerUnit ?? "", "aria-label": `Rupees per ${rate.currency}` });
+    const error = el("span", { class: "field-error", role: "alert" });
+    const save = el("button", { type: "submit" }, "Save");
+    return el("form", {
+      class: "money-form",
+      novalidate: "",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        const value = input.value.trim().replace(/,/g, "");
+        if (!/^\d{1,13}(\.\d{1,6})?$/.test(value) || Number(value) <= 0) {
+          error.textContent = "Enter the rupees one unit is worth, with at most 6 decimals.";
+          return;
+        }
+        save.disabled = true;
+        try {
+          await api(`/api/exchange-rates/${rate.currency}`, { method: "PUT", body: { inrPerUnit: value } });
+          toast(`1 ${rate.currency} is now ${value} INR.`);
+        } catch (failure) {
+          error.textContent = failure.fieldErrors?.inrPerUnit ?? failure.message;
+        }
+        save.disabled = false;
+      },
+    }, el("label", {}, `1 ${rate.currency} =`, input), el("span", {}, "INR"), save,
+      rate.updatedAt ? el("small", { class: "muted" }, `set ${dateFormat.format(new Date(rate.updatedAt))}`) : el("small", { class: "muted" }, "not set yet"),
+      error);
+  });
+  dialog.append(
+    el("h2", {}, "Exchange rates"),
+    el("p", { class: "muted" }, `Rupees for one unit of each currency. Money converted between currencies gets this rate less the bank's ${Number(rates.marginPercent)}% margin, and customers see what arrives before sending. A new rate applies from now on.`),
+    ...rows,
+    el("div", { class: "actions" }, el("button", { type: "button", onclick: () => dialog.close() }, "Close")));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
 }

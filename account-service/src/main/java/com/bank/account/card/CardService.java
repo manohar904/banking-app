@@ -1,5 +1,6 @@
 package com.bank.account.card;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransaction;
@@ -194,6 +195,7 @@ public class CardService {
         Account account = accounts.findById(fromAccountId)
                 .filter(found -> found.getCustomerId().equals(card.getCustomerId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + fromAccountId + " not found."));
+        ExchangeRates.requireHome(account.getCurrency(), "card payments");
         card.payment(amount);
         account.withdraw(amount);
         Account savedAccount = accounts.saveAndFlush(account);

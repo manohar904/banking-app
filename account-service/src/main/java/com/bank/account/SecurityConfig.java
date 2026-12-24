@@ -92,6 +92,10 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/transfer-limit").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/transfer-limit/own").hasRole("CUSTOMER")
                 .requestMatchers("/api/transfer-limit").hasRole("STAFF")
+                // Exchange rates: both read them and ask for a quote (for an account they may use); staff set them.
+                .requestMatchers(HttpMethod.GET, "/api/exchange-rates", "/api/exchange-rates/quote")
+                .hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.PUT, "/api/exchange-rates/*").hasRole("STAFF")
                 // Children: both read a family (a customer only their own); staff link and unlink; only the parent
                 // sets pocket money and limits. Children checks the caller is the child's parent.
                 .requestMatchers(HttpMethod.GET, "/api/children", "/api/children/*/accounts/*/transactions")

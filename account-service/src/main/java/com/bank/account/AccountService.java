@@ -2,6 +2,7 @@ package com.bank.account;
 
 import com.bank.account.card.CardRepository;
 import com.bank.account.child.ChildLinks;
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.card.CardStatus;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.CreateAccountRequest;
@@ -54,6 +55,7 @@ public class AccountService {
     private final RoundUps roundUps;
     private final AccountHolderRepository holderRepository;
     private final ChildLinks childLinks;
+    private final ExchangeRates rates;
     private final SecureRandom random = new SecureRandom();
 
     public AccountResponse create(CreateAccountRequest request) {
@@ -64,9 +66,13 @@ public class AccountService {
         if (retiredCustomers.isRetired(customerId)) {
             throw new ResourceNotFoundException("Customer " + customerId + " not found.");
         }
-        Account account = new Account(customerId, generateAccountNumber(), request.type());
+        String currency = request.currencyOrHome();
+        // Refused while the currency has no rate: every account in a currency must have one.
+        rates.inrPerUnit(currency);
+        Account account = new Account(customerId, generateAccountNumber(), request.type(), currency);
         Account saved = accountRepository.saveAndFlush(account);
-        events.record("ACCOUNT_OPENED", saved.getId(), Map.of("customerId", customerId, "type", saved.getType().name()));
+        events.record("ACCOUNT_OPENED", saved.getId(),
+                Map.of("customerId", customerId, "type", saved.getType().name(), "currency", currency));
         return AccountResponse.from(saved);
     }
 
@@ -186,11 +192,13 @@ public class AccountService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An account cannot transfer to itself.");
         }
         UUID transferId = UUID.randomUUID();
+        // Between currencies, what arrives is converted, at the rate staff set less the margin.
+        ExchangeRates.Conversion conversion = rates.convert(from.getCurrency(), to.getCurrency(), amount);
         if (from.getId() < to.getId()) {
             sendTransfer(from, to, amount, transferId, sentBy);
-            receiveTransfer(to, from, amount, transferId, sentBy);
+            receiveTransfer(to, from, conversion, transferId, sentBy);
         } else {
-            receiveTransfer(to, from, amount, transferId, sentBy);
+            receiveTransfer(to, from, conversion, transferId, sentBy);
             sendTransfer(from, to, amount, transferId, sentBy);
         }
         roundUps.moneyWentOut(from, amount, to.getAccountNumber());
@@ -199,23 +207,33 @@ public class AccountService {
 
     private void sendTransfer(Account from, Account to, BigDecimal amount, UUID transferId, Long sentBy) {
         from.withdraw(amount);
-        saveTransferSide(from, to, TransactionType.TRANSFER_OUT, "TRANSFER_SENT", amount, transferId, sentBy);
+        saveTransferSide(from, to, TransactionType.TRANSFER_OUT, "TRANSFER_SENT", amount, transferId, sentBy, null);
     }
 
-    private void receiveTransfer(Account to, Account from, BigDecimal amount, UUID transferId,
+    private void receiveTransfer(Account to, Account from, ExchangeRates.Conversion conversion, UUID transferId,
             Long sentBy) {
-        to.deposit(amount);
-        saveTransferSide(to, from, TransactionType.TRANSFER_IN, "TRANSFER_RECEIVED", amount, transferId, sentBy);
+        to.deposit(conversion.converted());
+        saveTransferSide(to, from, TransactionType.TRANSFER_IN, "TRANSFER_RECEIVED", conversion.converted(), transferId,
+                sentBy, conversion);
     }
 
+    /** conversion: on the arriving side of a transfer between currencies; null otherwise. */
     private void saveTransferSide(Account account, Account other, TransactionType type, String event,
-            BigDecimal amount, UUID transferId, Long sentBy) {
+            BigDecimal amount, UUID transferId, Long sentBy, ExchangeRates.Conversion conversion) {
         Account saved = accountRepository.saveAndFlush(account);
-        transactionRepository.save(
-                new AccountTransaction(saved, type, amount, transferId, other.getAccountNumber(), sentBy));
-        events.record(event, saved.getId(), Map.of("amount", amount, "balanceAfter", saved.getBalance(),
+        AccountTransaction entry = new AccountTransaction(saved, type, amount, transferId, other.getAccountNumber(), sentBy);
+        if (conversion != null && conversion.converts()) {
+            entry.convertedFrom(conversion.amount(), conversion.fromCurrency(), conversion.rate());
+        }
+        transactionRepository.save(entry);
+        Map<String, Object> data = new HashMap<>(Map.of("amount", amount, "balanceAfter", saved.getBalance(),
                 "transferId", transferId.toString(), "otherAccountId", other.getId(),
-                "customerId", saved.getCustomerId(), "accountEnding", accountEnding(saved)));
+                "customerId", saved.getCustomerId(), "accountEnding", accountEnding(saved), "currency", saved.getCurrency()));
+        if (conversion != null && conversion.converts()) {
+            data.put("originalAmount", conversion.amount());
+            data.put("originalCurrency", conversion.fromCurrency());
+        }
+        events.record(event, saved.getId(), data);
         if (type == TransactionType.TRANSFER_OUT) {
             spendingAlerts.moneyWentOut(saved);
         }
@@ -270,7 +288,8 @@ public class AccountService {
         transactionRepository.save(new AccountTransaction(saved, type, amount));
         events.record(type == TransactionType.DEPOSIT ? "MONEY_DEPOSITED" : "MONEY_WITHDRAWN", saved.getId(),
                 Map.of("amount", amount, "balanceAfter", saved.getBalance(),
-                        "customerId", saved.getCustomerId(), "accountEnding", accountEnding(saved)));
+                        "customerId", saved.getCustomerId(), "accountEnding", accountEnding(saved),
+                        "currency", saved.getCurrency()));
         if (type == TransactionType.WITHDRAWAL) {
             spendingAlerts.moneyWentOut(saved);
             roundUps.moneyWentOut(saved, amount, null);

@@ -1,5 +1,6 @@
 package com.bank.account.request;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.CustomerServiceClient;
@@ -133,9 +134,11 @@ public class MoneyRequestService {
     }
 
     private Account ownAccount(Long requester, Long accountId) {
-        return accounts.findById(accountId)
-                .filter(account -> account.getCustomerId().equals(requester))
+        Account account = accounts.findById(accountId)
+                .filter(found -> found.getCustomerId().equals(requester))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found."));
+        ExchangeRates.requireHome(account.getCurrency(), "money requests");
+        return account;
     }
 
     /** The account asked to pay: anyone's but the asker's own. */
@@ -197,6 +200,7 @@ public class MoneyRequestService {
         Account from = accounts.findById(fromAccountId)
                 .filter(account -> account.getCustomerId().equals(payer))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + fromAccountId + " not found."));
+        ExchangeRates.requireHome(from.getCurrency(), "money requests");
         Account to = accounts.findById(request.toAccountId())
                 .orElseThrow(() -> new ConflictException("The account this was to be paid into has been closed."));
         transfers.transfer(payer, from.getId(), to.getAccountNumber(), request.amount());

@@ -1,5 +1,6 @@
 package com.bank.account;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.TransferAllowanceResponse;
 import com.bank.account.dto.TransferRequest;
@@ -39,11 +40,13 @@ public class CustomerTransfers {
     private final NewPayeeCoolingOff coolingOff;
     /** Each customer's daily limit: the bank's, unless staff or the customer changed it. */
     private final TransferLimits limits;
+    /** Limits and thresholds are in rupees, so an amount from a foreign currency account counts at its value in rupees. */
+    private final ExchangeRates rates;
     private final Clock clock;
 
     CustomerTransfers(AccountService accountService, RetiredCustomers customerLock, JdbcTemplate jdbc,
             AccountRepository accountRepository, PaymentFlags paymentFlags, TransferConfirmations confirmations,
-            NewPayeeCoolingOff coolingOff, TransferLimits limits,
+            NewPayeeCoolingOff coolingOff, TransferLimits limits, ExchangeRates rates,
             @Value("${bank.transfers.time-zone}") ZoneId timeZone) {
         this.accountService = accountService;
         this.accountRepository = accountRepository;
@@ -53,6 +56,7 @@ public class CustomerTransfers {
         this.customerLock = customerLock;
         this.jdbc = jdbc;
         this.limits = limits;
+        this.rates = rates;
         this.clock = Clock.system(timeZone);
     }
 
@@ -63,17 +67,18 @@ public class CustomerTransfers {
      */
     public AccountResponse transfer(Long customerId, Long fromAccountId, String toAccountNumber, BigDecimal amount) {
         customerLock.lock(customerId);
+        BigDecimal inInr = inInr(fromAccountId, amount);
         BigDecimal dailyLimit = limits.today(customerId);
         BigDecimal remaining = dailyLimit.subtract(sentToday(customerId)).max(BigDecimal.ZERO);
-        if (amount.compareTo(remaining) > 0) {
+        if (inInr.compareTo(remaining) > 0) {
             throw new TransferLimitExceededException(remaining.signum() == 0
-                    ? "You have reached today's transfer limit of " + dailyLimit.toPlainString()
+                    ? "You have reached today's transfer limit of " + dailyLimit.toPlainString() + " INR"
                             + ". You can send more tomorrow."
-                    : "This is more than you can send today. Your daily limit is " + dailyLimit.toPlainString()
-                            + ", and you can still send " + remaining.toPlainString() + " today.");
+                    : "This is more than you can send today. Your daily limit is " + dailyLimit.toPlainString() + " INR"
+                            + ", and you can still send " + remaining.toPlainString() + " INR today.");
         }
         AccountResponse sent = accountService.transfer(fromAccountId, toAccountNumber, amount, customerId);
-        paymentFlags.transferSent(customerId, accountRepository.findById(fromAccountId).orElseThrow(), toAccountNumber, amount);
+        paymentFlags.transferSent(customerId, accountRepository.findById(fromAccountId).orElseThrow(), toAccountNumber, inInr);
         return sent;
     }
 
@@ -84,8 +89,9 @@ public class CustomerTransfers {
      */
     @Transactional(noRollbackFor = {TransferCodeRequiredException.class, WrongTransferCodeException.class})
     public AccountResponse sendFromApp(Long customerId, Long fromAccountId, TransferRequest request) {
-        coolingOff.check(customerId, request.toAccountNumber(), request.amount());
-        if (confirmations.needed(customerId, request.toAccountNumber(), request.amount())) {
+        BigDecimal inInr = inInr(fromAccountId, request.amount());
+        coolingOff.check(customerId, request.toAccountNumber(), inInr);
+        if (confirmations.needed(customerId, request.toAccountNumber(), inInr)) {
             if (request.confirmationId() == null || request.code() == null) {
                 checkBeforeSendingACode(customerId, fromAccountId, request);
                 throw confirmations.start(customerId, fromAccountId, request.toAccountNumber(), request.amount());
@@ -99,9 +105,9 @@ public class CustomerTransfers {
     private void checkBeforeSendingACode(Long customerId, Long fromAccountId, TransferRequest request) {
         BigDecimal dailyLimit = limits.today(customerId);
         BigDecimal remaining = dailyLimit.subtract(sentToday(customerId)).max(BigDecimal.ZERO);
-        if (request.amount().compareTo(remaining) > 0) {
+        if (inInr(fromAccountId, request.amount()).compareTo(remaining) > 0) {
             throw new TransferLimitExceededException("This is more than you can send today. Your daily limit is "
-                    + dailyLimit.toPlainString() + ", and you can still send " + remaining.toPlainString() + " today.");
+                    + dailyLimit.toPlainString() + " INR, and you can still send " + remaining.toPlainString() + " INR today.");
         }
         Account from = accountRepository.findById(fromAccountId)
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + fromAccountId + " not found."));
@@ -128,6 +134,11 @@ public class CustomerTransfers {
         return new TransferAllowanceResponse(dailyLimit, sent, dailyLimit.subtract(sent).max(BigDecimal.ZERO));
     }
 
+    /** What an amount sent from this account is worth in rupees. */
+    private BigDecimal inInr(Long fromAccountId, BigDecimal amount) {
+        return accountRepository.findById(fromAccountId).map(from -> rates.toInr(from.getCurrency(), amount)).orElse(amount);
+    }
+
     /**
      * Transfers the customer sent themselves today, from their own accounts and joint accounts they hold. Older
      * entries have no sender recorded; they were all sent by the account's owner.
@@ -135,7 +146,7 @@ public class CustomerTransfers {
     private BigDecimal sentToday(Long customerId) {
         Instant startOfDay = LocalDate.now(clock).atStartOfDay(clock.getZone()).toInstant();
         return jdbc.queryForObject("""
-                select coalesce(sum(t.amount), 0) from account_transactions t
+                select coalesce(sum(t.amount_inr), 0) from account_transactions t
                 join accounts a on a.id = t.account_id
                 where (a.customer_id = ? or a.id in (select account_id from account_holders where customer_id = ?))
                   and coalesce(t.sent_by_customer_id, a.customer_id) = ?

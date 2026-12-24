@@ -1,5 +1,6 @@
 package com.bank.account.overdraft;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransaction;
@@ -84,6 +85,7 @@ public class Overdrafts {
         }
         if (limit.signum() > 0) {
             childLinks.refuseIfChild(account.getCustomerId(), "an overdraft");
+            ExchangeRates.requireHome(account.getCurrency(), "an overdraft");
         }
         try {
             account.overdraftLimit(limit);

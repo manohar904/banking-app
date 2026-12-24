@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -22,6 +24,26 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 /** Large transfers need a code emailed to the customer. */
 @TestPropertySource(properties = {"bank.transfers.confirm-above=500.00", "bank.transfers.customer-daily-limit=5000.00"})
 class TransferConfirmationsIntegrationTest extends BankApiTest {
+
+    @Test
+    void aForeignAmountNeedsACodeAtItsValueInRupees() throws Exception {
+        mockMvc.perform(asStaff(put("/api/exchange-rates/GBP")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"inrPerUnit\": 100.00}")).andExpect(status().isOk());
+        long customer = newCustomerId();
+        String json = mockMvc.perform(asStaff(post("/api/accounts")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerId\": " + customer + ", \"type\": \"CHECKING\", \"currency\": \"GBP\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long pounds = ((Number) JsonPath.read(json, "$.id")).longValue();
+        deposit(pounds, "20.00");
+        String to = numberOf(createAccount(newCustomerId(), "CHECKING"));
+        when(customerService.sendTransferCode(eq(customer), anyString(), any(BigDecimal.class), eq(to), anyInt()))
+                .thenReturn("a***@example.com");
+
+        // 4 GBP is 400 INR: no code. 6 GBP is 600 INR, over the 500 INR that needs one, although 6 is not.
+        mockMvc.perform(transfer(customer, pounds, to, "4.00")).andExpect(status().isOk());
+        mockMvc.perform(transfer(customer, pounds, to, "6.00")).andExpect(status().isPreconditionRequired());
+        assertThat(balance(pounds)).isEqualByComparingTo("16.00");
+    }
 
     @Test
     void aLargeTransferIsSentOnlyWithTheRightCodeAndTheCodeWorksOnce() throws Exception {

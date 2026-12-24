@@ -1,5 +1,6 @@
 package com.bank.account.child;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountService;
@@ -152,6 +153,8 @@ public class Children {
         if (!accounts.existsByIdAndCustomerId(toAccountId, childId)) {
             throw new ResourceNotFoundException("Account " + toAccountId + " not found.");
         }
+        accounts.findById(fromAccountId).ifPresent(account -> ExchangeRates.requireHome(account.getCurrency(), "pocket money"));
+        accounts.findById(toAccountId).ifPresent(account -> ExchangeRates.requireHome(account.getCurrency(), "pocket money"));
         LocalDate first = LocalDate.now(clock).with(TemporalAdjusters.nextOrSame(day));
         jdbc.update("""
                 update children set pocket_money_amount = ?, pocket_money_day = ?, pocket_money_from_account_id = ?,

@@ -846,3 +846,8 @@ button.tile-report:hover:not(:disabled) { background: var(--positive-soft); }
   gap: 8px 16px;
 }
 .plain-list > li.notify-row { margin-top: 0; padding: 10px 14px; }
+
+/* Currencies: the staff exchange rates tile and dialog. */
+.tile-rates { background: var(--positive-soft); color: var(--positive); }
+button.tile-rates:hover:not(:disabled) { background: var(--positive-soft); }
+.rates-dialog .money-form { margin-top: 12px; align-items: center; }

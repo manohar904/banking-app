@@ -379,6 +379,22 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void moneyInAnotherCurrencyIsShownWithItAndAConversionIsExplained() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"TRANSFER_RECEIVED\",\"data\":"
+                + "{\"amount\":9.90,\"balanceAfter\":19.90,\"customerId\":" + customer + ",\"accountEnding\":\"7265\","
+                + "\"currency\":\"USD\",\"originalAmount\":800.00,\"originalCurrency\":\"INR\"}}");
+        transactionEmails.sendPending();
+
+        SimpleMailMessage message = emailsTo(email).getFirst();
+        assertThat(message.getSubject()).isEqualTo("Transfer of 9.90 USD to your account ending 7265");
+        assertThat(message.getText()).contains("Sent as 800.00 INR, converted at the bank's rate.",
+                "New balance: 19.90 USD");
+    }
+
+    @Test
     void eachKindOfMovementIsWordedCorrectly() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

@@ -337,6 +337,8 @@ class GatewayTest {
         assertThat(accounts.lastPath.get()).isEqualTo("/api/children");
         browser.get("/api/children/5/accounts/6/transactions");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/children/5/accounts/6/transactions");
+        browser.get("/api/exchange-rates");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/exchange-rates");
         browser.get("/api/dashboard");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/dashboard");
         browser.get("/api/reports/interest-and-fees?year=2026");

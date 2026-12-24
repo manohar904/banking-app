@@ -848,6 +848,33 @@ and `customer_transfer_limits.parent_limit`. Events: `CHILD_LINKED`, `CHILD_UNLI
 `PARENT_LIMIT` or `PARENT_LIMIT_REMOVED`. **Download my data** includes a parent's pocket money settings and the
 parent's limit.
 
+### Foreign currency accounts
+
+The bank's own currency is INR: every amount from before this, and every account opened without saying otherwise,
+is in rupees. Staff can also open checking or savings accounts in **USD, EUR, GBP or AED** (**New account**,
+then the currency), once that currency has a rate. Every amount of an account is in its currency, and the app,
+emails, statements, CSV exports and receipts show the code next to amounts that are not in rupees.
+
+**Rates are set by staff.** The **Exchange rates** tile shows how many rupees one unit of each currency is worth;
+staff change it there (`PUT /api/exchange-rates/{currency}`), and a new rate applies from then on. There is no
+outside rate service. A rate can't be removed, so every foreign account always has one.
+
+**Converting.** Money sent between accounts in different currencies arrives converted at the staff rate less the
+bank's margin (`CURRENCY_MARGIN_PERCENT`, 1.00%), rounded down to the cent. Before sending, the app asks
+`GET /api/exchange-rates/quote` and shows what will arrive and the rate, margin included, for the customer to
+confirm. The arriving entry keeps what was sent, its currency and the rate (`originalAmount`, `originalCurrency`,
+`exchangeRate`).
+
+**Limits stay in rupees.** The daily transfer limit, the new-payee limit, the amount that needs an emailed code and
+unusual-payment checks all count an amount at its value in rupees (the staff rate, no margin). Each entry stores
+that value (`account_transactions.amount_inr`, filled in by the database when it is written), so totals across
+accounts (limits, the staff dashboard, the interest report, monthly summary totals) add up correctly; the dashboard
+counts foreign balances at today's rates.
+
+Only rupee accounts can have loans, credit card payments or cashback, overdrafts, fixed deposits, round-ups,
+scheduled payments, money requests or pocket money. Migration V37 adds `accounts.currency`, the `exchange_rates`
+table, and the rupee value and conversion details on each entry.
+
 ### Download my data
 
 A customer can download everything the bank holds about them: **Download my data** at the top of the page gives a

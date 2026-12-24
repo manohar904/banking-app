@@ -6,7 +6,10 @@ import com.bank.account.category.SpendingCategory;
 import java.math.BigDecimal;
 import java.time.Instant;
 
-/** category is filled in for money going out, and null for money coming in. */
+/**
+ * category is filled in for money going out, and null for money coming in. originalAmount, originalCurrency and
+ * exchangeRate say what was sent, in which currency and at which rate, when money arrived converted.
+ */
 public record TransactionResponse(
         Long id,
         Long accountId,
@@ -15,7 +18,10 @@ public record TransactionResponse(
         BigDecimal balanceAfter,
         String counterpartyAccountNumber,
         Instant createdAt,
-        SpendingCategory category) {
+        SpendingCategory category,
+        BigDecimal originalAmount,
+        String originalCurrency,
+        BigDecimal exchangeRate) {
 
     /** An entry's category after it was changed. chosen is false when it comes from the entry's type. */
     public record CategoryView(Long transactionId, SpendingCategory category, boolean chosen) {
@@ -30,11 +36,14 @@ public record TransactionResponse(
                 transaction.getBalanceAfter(),
                 transaction.getCounterpartyAccountNumber(),
                 transaction.getCreatedAt(),
-                null);
+                null,
+                transaction.getOriginalAmount(),
+                transaction.getOriginalCurrency(),
+                transaction.getExchangeRate());
     }
 
     public TransactionResponse withCategory(SpendingCategory newCategory) {
         return new TransactionResponse(id, accountId, type, amount, balanceAfter, counterpartyAccountNumber, createdAt,
-                newCategory);
+                newCategory, originalAmount, originalCurrency, exchangeRate);
     }
 }

@@ -68,7 +68,7 @@ public class NewPayeeCoolingOff {
             return;
         }
         BigDecimal sent = jdbc.queryForObject("""
-                select coalesce(sum(t.amount), 0) from account_transactions t join accounts a on a.id = t.account_id
+                select coalesce(sum(t.amount_inr), 0) from account_transactions t join accounts a on a.id = t.account_id
                 where t.type = 'TRANSFER_OUT' and t.counterparty_account_number = ?
                   and coalesce(t.sent_by_customer_id, a.customer_id) = ? and t.created_at >= ?
                 """, BigDecimal.class, toAccountNumber, customerId, Timestamp.from(knownSince));

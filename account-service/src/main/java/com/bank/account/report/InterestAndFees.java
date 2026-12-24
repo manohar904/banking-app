@@ -55,11 +55,11 @@ public class InterestAndFees {
         Timestamp from = start(LocalDate.of(year, 1, 1));
         Timestamp until = start(LocalDate.of(year + 1, 1, 1));
         Map<String, BigDecimal> savings = byMonth("""
-                select to_char(created_at at time zone ?, 'YYYY-MM'), sum(amount) from account_transactions
+                select to_char(created_at at time zone ?, 'YYYY-MM'), sum(amount_inr) from account_transactions
                 where type = 'INTEREST' and created_at >= ? and created_at < ? group by 1
                 """, zone, from, until);
         Map<String, BigDecimal> overdraft = byMonth("""
-                select to_char(created_at at time zone ?, 'YYYY-MM'), sum(amount) from account_transactions
+                select to_char(created_at at time zone ?, 'YYYY-MM'), sum(amount_inr) from account_transactions
                 where type = 'OVERDRAFT_INTEREST' and created_at >= ? and created_at < ? group by 1
                 """, zone, from, until);
         Map<String, BigDecimal> loans = byMonth("""

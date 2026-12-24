@@ -48,12 +48,14 @@ public class StaffDashboard {
     public Figures figures() {
         Map<String, Object> accounts = jdbc.queryForMap("""
                 select count(*) as accounts, count(distinct customer_id) as customers,
-                       coalesce(sum(greatest(balance, 0)) filter (where type = 'CHECKING'), 0) as checking,
-                       coalesce(sum(balance) filter (where type = 'SAVINGS'), 0) as savings,
-                       coalesce(sum(set_aside), 0) as pots,
+                       coalesce(round(sum(greatest(balance, 0) * rate) filter (where type = 'CHECKING'), 2), 0) as checking,
+                       coalesce(round(sum(balance * rate) filter (where type = 'SAVINGS'), 2), 0) as savings,
+                       coalesce(round(sum(set_aside * rate), 2), 0) as pots,
                        count(*) filter (where balance < 0) as overdrawn,
-                       coalesce(-sum(balance) filter (where balance < 0), 0) as overdrawn_by
-                from accounts
+                       coalesce(round(-sum(balance * rate) filter (where balance < 0), 2), 0) as overdrawn_by
+                -- In rupees: accounts in other currencies at today's rates.
+                from (select a.*, coalesce(r.inr_per_unit, 1) as rate
+                      from accounts a left join exchange_rates r on r.currency = a.currency) a
                 """);
         Map<String, Object> loans = jdbc.queryForMap("""
                 select count(*) filter (where status = 'ACTIVE') as active,
@@ -88,8 +90,8 @@ public class StaffDashboard {
         Map<LocalDate, Day> found = new java.util.HashMap<>();
         jdbc.query("""
                 select (created_at at time zone ?)::date as day,
-                       coalesce(sum(amount) filter (where type not in (%1$s)), 0),
-                       coalesce(sum(amount) filter (where type in (%1$s)), 0),
+                       coalesce(sum(amount_inr) filter (where type not in (%1$s)), 0),
+                       coalesce(sum(amount_inr) filter (where type in (%1$s)), 0),
                        count(*) filter (where type = 'TRANSFER_OUT' and by_customer)
                 from account_transactions where created_at >= ?
                 group by 1

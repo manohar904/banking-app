@@ -1,5 +1,6 @@
 package com.bank.account.loan;
 
+import com.bank.account.currency.ExchangeRates;
 import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.AccountTransaction;
@@ -98,6 +99,7 @@ public class LoanService {
         Account account = accounts.findById(accountId)
                 .filter(found -> found.getCustomerId().equals(customerId))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found."));
+        ExchangeRates.requireHome(account.getCurrency(), "a loan");
         requireWithinTerms(amount, months);
         childLinks.refuseIfChild(customerId, "a loan");
         // Held until this commits, so two requests sent at the same moment are checked one after the other.

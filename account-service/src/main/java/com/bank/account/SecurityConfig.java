@@ -92,6 +92,11 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/transfer-limit").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/transfer-limit/own").hasRole("CUSTOMER")
                 .requestMatchers("/api/transfer-limit").hasRole("STAFF")
+                // Pay by name: both read a name and look names up; only a customer picks their own; both remove it.
+                .requestMatchers(HttpMethod.GET, "/api/payment-address", "/api/payment-address/lookup")
+                .hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.PUT, "/api/payment-address").hasRole("CUSTOMER")
+                .requestMatchers(HttpMethod.DELETE, "/api/payment-address").hasAnyRole(ServiceSecurity.PEOPLE)
                 // Second approval: staff only.
                 .requestMatchers("/api/approvals", "/api/approvals/**").hasRole("STAFF")
                 // Exchange rates: both read them and ask for a quote (for an account they may use); staff set them.

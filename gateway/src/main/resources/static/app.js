@@ -7,6 +7,8 @@ const HELP_PAGE_SIZE = 20;
 const AUDIT_SOURCES = { accounts: "Accounts, money, loans and cards", customers: "Customers and help", auth: "Sign-ins and passwords" };
 // Matches the API: at most 17 whole digits and 2 decimals.
 const AMOUNT_PATTERN = /^\d{1,17}(\.\d{1,2})?$/;
+/** A payment name such as ramu@bank (pay by name), typed instead of an account number. */
+const PAYMENT_NAME = /^[a-z][a-z0-9.]{2,19}@bank$/i;
 
 const state = {};
 
@@ -321,6 +323,7 @@ async function selectCustomer(id) {
     state.disputes = disputes;
     state.notes = isStaff() ? await fetchNotes(id) : null;
     state.family = await fetchFamily(id);
+    state.paymentAddress = await api(isStaff() ? `/api/payment-address?customerId=${id}` : "/api/payment-address").catch(() => undefined);
     state.childHistory = null;
     if (version !== selectionVersion) return;
     state.account = null;
@@ -675,6 +678,7 @@ function customerPanel() {
     notesSection(customer),
     messageCustomerSection(customer),
     familySection(customer),
+    paymentAddressSection(customer),
     el("div", { class: "panel-head spaced-top" },
       el("h3", {}, "Accounts"),
       isStaff() ? el("button", { type: "button", onclick: openAccountDialog }, "New account") : null),
@@ -1622,8 +1626,8 @@ function accountPanel() {
   const deposit = el("button", { type: "submit", class: "primary" }, "Deposit");
   const withdraw = el("button", { type: "button" }, "Withdraw");
   const toAccount = el("input", {
-    name: "toAccountNumber", inputmode: "numeric", autocomplete: "off", maxlength: "12", placeholder: "12 digits",
-    "aria-label": "To account number",
+    name: "toAccountNumber", autocomplete: "off", maxlength: "30", placeholder: "12 digits or name@bank",
+    "aria-label": "To account number or payment name",
   });
   // Customers may only send transfers, so for them Transfer is the main button.
   const transfer = el("button", { type: isStaff() ? "button" : "submit", class: isStaff() ? "" : "primary" }, "Transfer");
@@ -1634,9 +1638,10 @@ function accountPanel() {
       amountError.textContent = "Enter an amount above zero, with at most 2 decimals.";
       return;
     }
-    const toAccountNumber = toAccount.value.trim();
-    if (operation === "transfer" && !/^\d{12}$/.test(toAccountNumber)) {
-      amountError.textContent = "Enter the 12-digit number of the account to transfer to.";
+    let toAccountNumber = toAccount.value.trim();
+    const byName = PAYMENT_NAME.test(toAccountNumber);
+    if (operation === "transfer" && !byName && !/^\d{12}$/.test(toAccountNumber)) {
+      amountError.textContent = "Enter the 12-digit account number, or a payment name such as ramu@bank.";
       return;
     }
     amountError.textContent = "";
@@ -1647,10 +1652,13 @@ function accountPanel() {
       // Sent as a string, because a JSON number could lose cents as a JavaScript double.
       let result;
       if (operation === "transfer") {
-        // Between currencies, what will arrive and the rate are shown before anything is sent.
+        // A payment name is looked up, and whose it is shown before sending, as is a conversion between currencies.
+        const who = byName
+          ? await api(`/api/payment-address/lookup?address=${encodeURIComponent(toAccountNumber)}`) : null;
+        if (who) toAccountNumber = who.accountNumber;
         const quote = await api(`/api/exchange-rates/quote?fromAccountId=${account.id}&toAccountNumber=${toAccountNumber}&amount=${value}`);
-        if (quote.fromCurrency !== quote.toCurrency) {
-          confirmConversion(account, toAccountNumber, quote, value);
+        if (who || quote.fromCurrency !== quote.toCurrency) {
+          confirmTransfer(account, toAccountNumber, quote, value, who);
           deposit.disabled = false;
           withdraw.disabled = false;
           transfer.disabled = false;
@@ -5437,10 +5445,14 @@ function childLimitForm(child, name) {
 /* ---------- Currencies ---------- */
 
 /** A transfer between accounts in different currencies: says what arrives, and at which rate, before sending. */
-function confirmConversion(account, toAccountNumber, quote, amount) {
+function confirmTransfer(account, toAccountNumber, quote, amount, who) {
   const rate = Number(quote.rate).toLocaleString(undefined, { maximumSignificantDigits: 6 });
-  openConfirm("Send with currency conversion",
-    `${otherAccountText(toAccountNumber)} will get ${moneyFormat.format(quote.converted)} ${quote.toCurrency} for your ${moneyFormat.format(quote.amount)} ${quote.fromCurrency}. That is 1 ${quote.fromCurrency} = ${rate} ${quote.toCurrency}, including the bank's ${Number(quote.marginPercent)}% margin.`,
+  const to = who ? `${who.name} (${who.address})` : otherAccountText(toAccountNumber);
+  const converts = quote.fromCurrency !== quote.toCurrency;
+  openConfirm(converts ? "Send with currency conversion" : `Send to ${who.name}`,
+    converts
+      ? `${to} will get ${moneyFormat.format(quote.converted)} ${quote.toCurrency} for your ${moneyFormat.format(quote.amount)} ${quote.fromCurrency}. That is 1 ${quote.fromCurrency} = ${rate} ${quote.toCurrency}, including the bank's ${Number(quote.marginPercent)}% margin.`
+      : `Send ${inCurrency(amount, account)} to ${to}? Check this is who you mean: money sent can't be taken back.`,
     async () => {
       if (!approvalAsked(await sendTransfer(account.id, { toAccountNumber, amount }))) toast("Transfer completed.");
       await selectAccount(account.id);
@@ -5659,4 +5671,66 @@ async function openStaff(dialog = staffDialog()) {
     form,
     el("div", { class: "actions" }, el("button", { type: "button", onclick: () => dialog.close() }, "Close")));
   if (!dialog.open) dialog.showModal();
+}
+
+/* ---------- Pay by name ---------- */
+
+/** The customer's payment name: they pick and change it; staff see it and can remove a misleading one. */
+function paymentAddressSection(customer) {
+  const own = state.paymentAddress;
+  if (own === undefined) return null;
+  const reload = async (message) => {
+    state.paymentAddress = await api(isStaff() ? `/api/payment-address?customerId=${customer.id}` : "/api/payment-address")
+      .catch(() => undefined);
+    toast(message);
+    renderDetail();
+  };
+  const remove = own.address ? el("button", {
+    type: "button",
+    class: "danger",
+    onclick: () => openConfirm("Remove payment name", `Remove ${own.address}? Anyone can then take it, and payments to it stop working.`, async () => {
+      await api(isStaff() ? `/api/payment-address?customerId=${customer.id}` : "/api/payment-address", { method: "DELETE" });
+      await reload("Payment name removed.");
+    }, "Remove"),
+  }, "Remove") : null;
+  if (isStaff()) {
+    if (!own.address) return null;
+    return el("p", { class: "notify-row" },
+      el("span", {}, "Payment name ", el("strong", {}, own.address), ` pays into ${own.accountNumber}.`), remove);
+  }
+  if (!state.accounts.length) return null;
+  const handle = el("input", { autocomplete: "off", maxlength: "20", value: own.handle ?? "", placeholder: "ramu.k", "aria-label": "Payment name" });
+  const account = el("select", {}, ...state.accounts.map((item) =>
+    el("option", { value: item.id, selected: own.accountId === item.id ? "" : null }, `${accountName(item)} ${item.accountNumber}`)));
+  const error = el("span", { class: "field-error", role: "alert" });
+  const save = el("button", { type: "submit" }, own.address ? "Change" : "Pick this name");
+  const form = el("form", {
+    class: "money-form",
+    novalidate: "",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      const value = handle.value.trim().toLowerCase().replace(/@bank$/, "");
+      if (!/^[a-z][a-z0-9.]{2,19}$/.test(value) || value.includes("..") || value.endsWith(".")) {
+        error.textContent = "Use 3 to 20 letters, digits and dots, starting with a letter.";
+        return;
+      }
+      save.disabled = true;
+      try {
+        const saved = await api("/api/payment-address", { method: "PUT", body: { handle: value, accountId: Number(account.value) } });
+        await reload(`People can now pay you at ${saved.address}.`);
+      } catch (failure) {
+        error.textContent = failure.fieldErrors?.handle ?? failure.message;
+        save.disabled = false;
+      }
+    },
+  }, el("label", {}, "Name", handle), el("span", {}, "@bank"), el("label", {}, "Pays into", account), save);
+  return el("details", { class: "goal", open: own.address ? null : "" },
+    el("summary", {}, own.address ? `Your payment name: ${own.address}` : "Pick a payment name"),
+    el("p", { class: "muted" }, own.address
+      ? `Anyone with an account here can pay you at ${own.address} instead of typing your account number. They see your first name and the first letter of your last name, nothing more.`
+      : "A short name, like ramu@bank, that others can pay instead of typing your 12-digit account number. They see your first name and the first letter of your last name."),
+    form,
+    remove ? el("div", { class: "button-row" }, remove) : null,
+    error);
 }

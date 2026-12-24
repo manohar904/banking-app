@@ -161,6 +161,7 @@ public class ApiProxyController {
                 || path.equals("/api/children") || path.startsWith("/api/children/")
                 || path.equals("/api/exchange-rates") || path.startsWith("/api/exchange-rates/")
                 || path.equals("/api/approvals") || path.startsWith("/api/approvals/")
+                || path.equals("/api/payment-address") || path.startsWith("/api/payment-address/")
                 || path.equals("/api/dashboard") || path.startsWith("/api/reports/")) {
             return accountUrl;
         }

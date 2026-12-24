@@ -135,6 +135,16 @@ bank:
     # Pays out the ones that have matured. Checked every hour, at 35 minutes past.
     enabled: true
     cron: "0 35 * * * *"
+  approvals:
+    # Second approval: these staff actions wait until a second member of staff approves them (Approvals).
+    enabled: ${APPROVALS_ENABLED:true}
+    # Deposits, withdrawals and staff transfers of this much or more, in rupees.
+    amount: ${APPROVAL_AMOUNT:50000.00}
+    # Credit card limits of this much or more (the highest allowed is bank.cards.max-limit), when a card is issued
+    # or its limit raised.
+    card-limit: ${APPROVAL_CARD_LIMIT:10000.00}
+    # How long a request waits before it lapses.
+    hours: 24
   currency:
     # The bank's margin on money converted between currencies, in percent, built into the rate the customer gets.
     # Rates themselves are set by staff in the app (Exchange rates).

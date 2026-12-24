@@ -1,5 +1,6 @@
 package com.bank.account;
 
+import com.bank.account.approval.Approvals;
 import com.bank.account.category.TransactionCategories;
 import com.bank.account.dto.AccountResponse;
 import com.bank.account.dto.CreateAccountRequest;
@@ -16,6 +17,7 @@ import com.bank.account.statement.StatementPdf;
 import com.bank.common.security.Callers;
 import jakarta.validation.Valid;
 import java.math.BigDecimal;
+import java.util.Map;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -56,6 +58,7 @@ public class AccountController {
     private final TransactionSearch transactionSearch;
     private final TransactionCategories categories;
     private final Overdrafts overdrafts;
+    private final Approvals approvals;
 
     @PostMapping
     public ResponseEntity<AccountResponse> create(@Valid @RequestBody CreateAccountRequest request) {
@@ -112,14 +115,30 @@ public class AccountController {
         return accountService.removeHolder(id, customerId);
     }
 
+    /** Staff only. A big one waits for a second member of staff (202 with the request); see Approvals. */
     @PostMapping("/{id}/deposit")
-    public AccountResponse deposit(@PathVariable Long id, @Valid @RequestBody MoneyRequest request) {
-        return accountService.deposit(id, request.amount());
+    public ResponseEntity<?> deposit(@PathVariable Long id, @Valid @RequestBody MoneyRequest request,
+            Authentication caller) {
+        if (approvals.neededForMoney(id, request.amount())) {
+            AccountResponse account = accountService.get(id);
+            return approvals.ask(caller, Approvals.Kind.DEPOSIT, account.customerId(),
+                    Map.of("accountId", id, "amount", request.amount()), "Deposit of " + money(request.amount(), account)
+                            + " into account " + account.accountNumber());
+        }
+        return ResponseEntity.ok(accountService.deposit(id, request.amount()));
     }
 
+    /** Staff only. A big one waits for a second member of staff, as deposits do. */
     @PostMapping("/{id}/withdraw")
-    public AccountResponse withdraw(@PathVariable Long id, @Valid @RequestBody MoneyRequest request) {
-        return accountService.withdraw(id, request.amount());
+    public ResponseEntity<?> withdraw(@PathVariable Long id, @Valid @RequestBody MoneyRequest request,
+            Authentication caller) {
+        if (approvals.neededForMoney(id, request.amount())) {
+            AccountResponse account = accountService.get(id);
+            return approvals.ask(caller, Approvals.Kind.WITHDRAWAL, account.customerId(),
+                    Map.of("accountId", id, "amount", request.amount()), "Withdrawal of "
+                            + money(request.amount(), account) + " from account " + account.accountNumber());
+        }
+        return ResponseEntity.ok(accountService.withdraw(id, request.amount()));
     }
 
     /**
@@ -128,12 +147,25 @@ public class AccountController {
      */
     @PreAuthorize("@access.canViewAccount(authentication, #id)")
     @PostMapping("/{id}/transfer")
-    public AccountResponse transfer(@PathVariable Long id, @Valid @RequestBody TransferRequest request,
+    public ResponseEntity<?> transfer(@PathVariable Long id, @Valid @RequestBody TransferRequest request,
             Authentication authentication) {
         if (Callers.isStaff(authentication)) {
-            return accountService.transfer(id, request.toAccountNumber(), request.amount());
+            // A big one waits for a second member of staff; see Approvals.
+            if (approvals.neededForMoney(id, request.amount())) {
+                AccountResponse account = accountService.get(id);
+                return approvals.ask(authentication, Approvals.Kind.TRANSFER, account.customerId(),
+                        Map.of("accountId", id, "toAccountNumber", request.toAccountNumber(), "amount", request.amount()),
+                        "Transfer of " + money(request.amount(), account) + " from account " + account.accountNumber()
+                                + " to " + request.toAccountNumber());
+            }
+            return ResponseEntity.ok(accountService.transfer(id, request.toAccountNumber(), request.amount()));
         }
-        return customerTransfers.sendFromApp(Callers.customerIdOf(authentication), id, request);
+        return ResponseEntity.ok(customerTransfers.sendFromApp(Callers.customerIdOf(authentication), id, request));
+    }
+
+    /** For an approval's summary: the amount with its currency. */
+    private static String money(BigDecimal amount, AccountResponse account) {
+        return amount.toPlainString() + " " + account.currency();
     }
 
     /** How much the account's owner may still send by transfer today. */

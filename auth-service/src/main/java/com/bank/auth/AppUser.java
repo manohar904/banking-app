@@ -51,6 +51,16 @@ public class AppUser {
     @Column(nullable = false)
     private boolean twoStepEnabled;
 
+    /** Staff only: added by a colleague and waiting for someone else to approve. Can't sign in until then. */
+    @Column(nullable = false)
+    private boolean pending;
+
+    /** Staff only: who added them in the app, and who approved them. Null for the first member of staff. */
+    @Column(updatable = false)
+    private Long addedByUserId;
+
+    private Long approvedByUserId;
+
     private AppUser(String email, String passwordHash, Role role, Long customerId) {
         this.email = email;
         this.passwordHash = passwordHash;
@@ -60,6 +70,19 @@ public class AppUser {
 
     public static AppUser staff(String email, String passwordHash) {
         return new AppUser(email, passwordHash, Role.STAFF, null);
+    }
+
+    /** A member of staff added in the app by another. pending: they wait for a second member of staff to approve. */
+    public static AppUser staffAddedBy(String email, String passwordHash, Long addedBy, boolean pending) {
+        AppUser user = new AppUser(email, passwordHash, Role.STAFF, null);
+        user.addedByUserId = addedBy;
+        user.pending = pending;
+        return user;
+    }
+
+    public void approve(Long by) {
+        this.pending = false;
+        this.approvedByUserId = by;
     }
 
     public static AppUser customer(Long customerId, String email, String passwordHash) {

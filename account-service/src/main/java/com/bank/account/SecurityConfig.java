@@ -92,6 +92,8 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/transfer-limit").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/transfer-limit/own").hasRole("CUSTOMER")
                 .requestMatchers("/api/transfer-limit").hasRole("STAFF")
+                // Second approval: staff only.
+                .requestMatchers("/api/approvals", "/api/approvals/**").hasRole("STAFF")
                 // Exchange rates: both read them and ask for a quote (for an account they may use); staff set them.
                 .requestMatchers(HttpMethod.GET, "/api/exchange-rates", "/api/exchange-rates/quote")
                 .hasAnyRole(ServiceSecurity.PEOPLE)

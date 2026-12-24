@@ -2,6 +2,7 @@ package com.bank.account.card;
 
 import com.bank.account.AccountController;
 import com.bank.account.AccountStatements;
+import com.bank.account.approval.Approvals;
 import com.bank.account.card.CardDtos.CardResponse;
 import com.bank.account.statement.StatementPdf;
 import com.bank.account.card.CardDtos.CardStatementResponse;
@@ -13,6 +14,7 @@ import com.bank.account.card.CardDtos.Purchase;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -37,10 +39,17 @@ public class CardController {
 
     private final CardService cards;
     private final CardCashback cashback;
+    private final Approvals approvals;
 
-    /** Staff only. */
+    /** Staff only. A large limit waits for a second member of staff (202 with the request); see Approvals. */
     @PostMapping
-    public ResponseEntity<CardResponse> issue(@Valid @RequestBody IssueCard request) {
+    public ResponseEntity<?> issue(@Valid @RequestBody IssueCard request, Authentication caller) {
+        if (approvals.neededForCardLimit(request.creditLimit())) {
+            return approvals.ask(caller, Approvals.Kind.CARD_ISSUE, request.customerId(),
+                    Map.of("customerId", request.customerId(), "creditLimit", request.creditLimit()),
+                    "New credit card for customer " + request.customerId() + " with a limit of "
+                            + request.creditLimit().toPlainString() + " INR");
+        }
         CardResponse created = cards.issue(request.customerId(), request.creditLimit());
         return ResponseEntity.created(URI.create("/api/cards/" + created.id())).body(created);
     }
@@ -131,10 +140,17 @@ public class CardController {
         return cashback.payInto(caller, id, request.accountId());
     }
 
-    /** Staff only. */
+    /** Staff only. Raising it to a large limit waits for a second member of staff; see Approvals. */
     @PutMapping("/{id}/limit")
-    public CardResponse changeLimit(@PathVariable Long id, @Valid @RequestBody NewLimit limit) {
-        return cards.changeLimit(id, limit.creditLimit());
+    public ResponseEntity<?> changeLimit(@PathVariable Long id, @Valid @RequestBody NewLimit limit, Authentication caller) {
+        CardResponse card = cards.get(caller, id);
+        if (approvals.neededForCardLimit(limit.creditLimit())
+                && approvals.neededForRaise(card.creditLimit(), limit.creditLimit())) {
+            return approvals.ask(caller, Approvals.Kind.CARD_LIMIT, card.customerId(),
+                    Map.of("cardId", id, "creditLimit", limit.creditLimit()), "Credit limit of card ending "
+                            + card.lastFour() + " raised to " + limit.creditLimit().toPlainString() + " INR");
+        }
+        return ResponseEntity.ok(cards.changeLimit(id, limit.creditLimit()));
     }
 
     /** Staff only. */

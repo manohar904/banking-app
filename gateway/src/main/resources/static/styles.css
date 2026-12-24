@@ -851,3 +851,7 @@ button.tile-report:hover:not(:disabled) { background: var(--positive-soft); }
 .tile-rates { background: var(--positive-soft); color: var(--positive); }
 button.tile-rates:hover:not(:disabled) { background: var(--positive-soft); }
 .rates-dialog .money-form { margin-top: 12px; align-items: center; }
+.tile-approvals { background: var(--amber-soft); color: var(--amber); }
+button.tile-approvals:hover:not(:disabled) { background: var(--amber-soft); }
+.tile-staff { background: var(--violet-soft); color: var(--violet); }
+button.tile-staff:hover:not(:disabled) { background: var(--violet-soft); }

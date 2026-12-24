@@ -459,6 +459,10 @@ function welcomePanel() {
         el("strong", {}, "Disputes"), el("span", {}, "Decide on payments customers reported.")),
       el("button", { type: "button", class: "welcome-tile tile-rates", onclick: () => openExchangeRates() },
         el("strong", {}, "Exchange rates"), el("span", {}, "Set the rates for USD, EUR, GBP and AED.")),
+      el("button", { type: "button", class: "welcome-tile tile-approvals", onclick: () => openApprovals() },
+        el("strong", {}, "Approvals"), el("span", {}, "Approve or turn down big actions colleagues asked for.")),
+      el("button", { type: "button", class: "welcome-tile tile-staff", onclick: () => openStaff() },
+        el("strong", {}, "Staff"), el("span", {}, "See who works here and add a colleague.")),
       el("button", { type: "button", class: "welcome-tile tile-dashboard", onclick: () => openDashboard() },
         el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing.")),
       el("button", { type: "button", class: "welcome-tile tile-report", onclick: () => openReport() },
@@ -1012,8 +1016,8 @@ function overdraftSection(account) {
         error.textContent = "";
         save.disabled = true;
         try {
-          await api(`/api/accounts/${account.id}/overdraft`, { method: "PUT", body: { limit: value } });
-          toast(Number(value) > 0 ? `Overdraft limit set to ${moneyFormat.format(value)}.` : "Overdraft removed.");
+          const result = await api(`/api/accounts/${account.id}/overdraft`, { method: "PUT", body: { limit: value } });
+          if (!approvalAsked(result)) toast(Number(value) > 0 ? `Overdraft limit set to ${moneyFormat.format(value)}.` : "Overdraft removed.");
           await selectAccount(account.id);
           return;
         } catch (failure) {
@@ -1551,8 +1555,7 @@ function transferLimitSection(account, limits) {
   const change = async (request, done) => {
     error.textContent = "";
     try {
-      await request;
-      toast(done);
+      if (!approvalAsked(await request)) toast(done);
       await selectAccount(account.id);
       return true;
     } catch (failure) {
@@ -1642,6 +1645,7 @@ function accountPanel() {
     transfer.disabled = true;
     try {
       // Sent as a string, because a JSON number could lose cents as a JavaScript double.
+      let result;
       if (operation === "transfer") {
         // Between currencies, what will arrive and the rate are shown before anything is sent.
         const quote = await api(`/api/exchange-rates/quote?fromAccountId=${account.id}&toAccountNumber=${toAccountNumber}&amount=${value}`);
@@ -1652,9 +1656,13 @@ function accountPanel() {
           transfer.disabled = false;
           return;
         }
-        await sendTransfer(account.id, { toAccountNumber, amount: value });
+        result = await sendTransfer(account.id, { toAccountNumber, amount: value });
       } else {
-        await api(`/api/accounts/${account.id}/${operation}`, { method: "POST", body: { amount: value } });
+        result = await api(`/api/accounts/${account.id}/${operation}`, { method: "POST", body: { amount: value } });
+      }
+      if (approvalAsked(result)) {
+        await selectAccount(account.id);
+        return;
       }
       toast({ deposit: "Deposit completed.", withdraw: "Withdrawal completed.", transfer: "Transfer completed." }[operation]);
       await selectAccount(account.id);
@@ -3955,6 +3963,10 @@ async function cardAction(button, error, path, options, message) {
   error.textContent = "";
   try {
     const card = await api(path, options);
+    if (approvalAsked(card)) {
+      button.disabled = false;
+      return;
+    }
     toast(message);
     await refreshAfterCardChange(card);
     return;
@@ -4773,6 +4785,7 @@ $("card-form").onsubmit = (event) => {
       method: "POST",
       body: { customerId: state.customer.id, creditLimit: form.elements.creditLimit.value.trim() },
     });
+    if (approvalAsked(card)) return;
     toast("Card issued.");
     await refreshAfterCardChange(card);
   });
@@ -5429,8 +5442,7 @@ function confirmConversion(account, toAccountNumber, quote, amount) {
   openConfirm("Send with currency conversion",
     `${otherAccountText(toAccountNumber)} will get ${moneyFormat.format(quote.converted)} ${quote.toCurrency} for your ${moneyFormat.format(quote.amount)} ${quote.fromCurrency}. That is 1 ${quote.fromCurrency} = ${rate} ${quote.toCurrency}, including the bank's ${Number(quote.marginPercent)}% margin.`,
     async () => {
-      await sendTransfer(account.id, { toAccountNumber, amount });
-      toast("Transfer completed.");
+      if (!approvalAsked(await sendTransfer(account.id, { toAccountNumber, amount }))) toast("Transfer completed.");
       await selectAccount(account.id);
     }, "Send");
 }
@@ -5481,4 +5493,170 @@ async function openExchangeRates() {
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
+}
+
+/* ---------- Second approval ---------- */
+
+/**
+ * A big staff action is only asked for: the answer is the request (approvalRequired), not the result. Says so, and
+ * true when that is what came back.
+ */
+function approvalAsked(result) {
+  if (!result?.approvalRequired) return false;
+  toast("Sent for approval. It happens once another member of staff approves it under Approvals.");
+  return true;
+}
+
+/** Who each user id is (staff emails), for the lists below. Empty when it can't be loaded. */
+async function staffNames(ids) {
+  const unique = [...new Set(ids.filter((id) => id != null))];
+  if (!unique.length) return {};
+  return api(`/api/auth/audit/actors?ids=${unique.join(",")}`).catch(() => ({}));
+}
+
+function staffDialog() {
+  const dialog = el("dialog", { class: "rates-dialog" });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  return dialog;
+}
+
+/** A staff email from staffNames, or the bare id when it is not known. */
+function actorName(names, id) {
+  return names[id] ?? `user ${id}`;
+}
+
+/** Requests waiting for a second member of staff; you can't approve your own, only take it back. */
+async function openApprovals(dialog = staffDialog()) {
+  let waiting;
+  let names;
+  try {
+    waiting = await api("/api/approvals");
+    names = await staffNames(waiting.map((approval) => approval.requestedByUserId));
+  } catch (error) {
+    toast(error.message, "error");
+    dialog.remove();
+    return;
+  }
+  const me = state.user?.userId;
+  const decide = async (approval, action, message) => {
+    try {
+      await api(`/api/approvals/${approval.id}/${action}`, { method: "POST" });
+      toast(message);
+    } catch (error) {
+      toast(error.message, "error");
+    }
+    dialog.replaceChildren();
+    await openApprovals(dialog);
+  };
+  const rows = waiting.map((approval) => {
+    const mine = approval.requestedByUserId === me;
+    const lapsed = approval.status === "EXPIRED";
+    return el("li", { class: "notify-row" },
+      el("div", {},
+        el("strong", {}, approval.summary),
+        el("p", { class: "muted" }, `Asked by ${mine ? "you" : actorName(names, approval.requestedByUserId)}, ${dateFormat.format(new Date(approval.requestedAt))}`
+          + (lapsed ? " · lapsed" : ` · lapses ${dateFormat.format(new Date(approval.expiresAt))}`))),
+      el("span", { class: "button-row" },
+        mine || lapsed ? null : el("button", { type: "button", class: "primary", onclick: () => decide(approval, "approve", "Approved and carried out.") }, "Approve"),
+        el("button", { type: "button", class: mine ? "" : "danger", onclick: () => decide(approval, "reject", mine ? "Request taken back." : "Turned down.") }, mine ? "Take back" : "Turn down")));
+  });
+  dialog.append(
+    el("h2", {}, "Approvals"),
+    el("p", { class: "muted" }, "Big deposits, withdrawals and transfers, overdraft increases, raised transfer limits and large card limits happen only when a second member of staff approves them. If one can't be done right now (for example there isn't the money), nothing changes and it keeps waiting."),
+    rows.length ? el("ul", { class: "plain-list" }, ...rows) : el("p", { class: "empty" }, "Nothing is waiting."),
+    el("div", { class: "actions" }, el("button", { type: "button", onclick: () => dialog.close() }, "Close")));
+  if (!dialog.open) dialog.showModal();
+}
+
+/** Staff and their colleagues. A new colleague waits for someone other than whoever added them. */
+async function openStaff(dialog = staffDialog()) {
+  let staff;
+  let names;
+  try {
+    staff = await api("/api/auth/staff");
+    names = await staffNames(staff.map((member) => member.addedByUserId));
+  } catch (error) {
+    toast(error.message, "error");
+    dialog.remove();
+    return;
+  }
+  const me = state.user?.userId;
+  const reload = async (message) => {
+    if (message) toast(message);
+    dialog.replaceChildren();
+    await openStaff(dialog);
+  };
+  const rows = staff.map((member) => el("li", { class: "notify-row" },
+    el("div", {},
+      el("strong", {}, member.email, member.id === me ? " (you)" : ""),
+      el("p", { class: "muted" }, member.pending
+        ? `Waiting for approval · added by ${member.addedByUserId === me ? "you" : actorName(names, member.addedByUserId)}`
+        : `Since ${dayFormat.format(new Date(member.createdAt))}`)),
+    member.pending ? el("span", { class: "button-row" },
+      member.addedByUserId === me ? null : el("button", {
+        type: "button",
+        class: "primary",
+        onclick: async () => {
+          try {
+            await api(`/api/auth/staff/${member.id}/approve`, { method: "POST" });
+            await reload(`${member.email} can sign in now.`);
+          } catch (error) {
+            toast(error.message, "error");
+          }
+        },
+      }, "Approve"),
+      el("button", {
+        type: "button",
+        class: "danger",
+        onclick: async () => {
+          try {
+            await api(`/api/auth/staff/${member.id}`, { method: "DELETE" });
+            await reload("Turned down.");
+          } catch (error) {
+            toast(error.message, "error");
+          }
+        },
+      }, member.addedByUserId === me ? "Take back" : "Turn down")) : null));
+
+  const email = el("input", { type: "email", autocomplete: "off", "aria-label": "Email" });
+  const password = el("input", { type: "password", autocomplete: "new-password", minlength: "12", "aria-label": "Password" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const add = el("button", { type: "submit" }, "Add");
+  const active = staff.filter((member) => !member.pending).length;
+  const form = el("form", {
+    class: "money-form",
+    novalidate: "",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      if (!email.value.includes("@")) {
+        error.textContent = "Enter their email.";
+        return;
+      }
+      if (password.value.length < 12) {
+        error.textContent = "Use at least 12 characters.";
+        return;
+      }
+      add.disabled = true;
+      try {
+        const added = await api("/api/auth/staff", { method: "POST", body: { email: email.value.trim(), password: password.value } });
+        await reload(added.pending ? `${added.email} was added and waits for another member of staff to approve them.` : `${added.email} can sign in now.`);
+      } catch (failure) {
+        error.textContent = Object.values(failure.fieldErrors ?? {}).join(" ") || failure.message;
+        add.disabled = false;
+      }
+    },
+  }, el("label", {}, "Email", email), el("label", {}, "Password", password), add, error);
+
+  dialog.append(
+    el("h2", {}, "Staff"),
+    rows.length ? el("ul", { class: "plain-list" }, ...rows) : null,
+    el("h3", { class: "spaced-top" }, "Add a colleague"),
+    el("p", { class: "muted" }, active > 1
+      ? "They can sign in once another member of staff, not you, approves them here. All staff are emailed. Share the password securely; they should change it."
+      : "As the only member of staff, you can add the second alone, so that someone can approve your big actions. All staff are emailed. Share the password securely; they should change it."),
+    form,
+    el("div", { class: "actions" }, el("button", { type: "button", onclick: () => dialog.close() }, "Close")));
+  if (!dialog.open) dialog.showModal();
 }

@@ -1,13 +1,16 @@
 package com.bank.account;
 
+import com.bank.account.approval.Approvals;
 import com.bank.common.security.Callers;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,6 +39,7 @@ public class TransferLimitController {
 
     private final TransferLimits limits;
     private final CustomerServiceClient customers;
+    private final Approvals approvals;
 
     /** A customer gets their own; staff say whose with customerId=. */
     @GetMapping
@@ -43,16 +47,33 @@ public class TransferLimitController {
         return limits.limits(whose(caller, customerId));
     }
 
+    /** A raise waits for a second member of staff (202 with the request); see Approvals. Lowering doesn't. */
     @PutMapping
-    public TransferLimits.Limits setByStaff(@Valid @RequestBody StaffLimit request) {
+    public ResponseEntity<?> setByStaff(@Valid @RequestBody StaffLimit request, Authentication caller) {
         customers.requireExists(request.customerId());
-        return limits.setByStaff(request.customerId(), request.limit(), request.todayOnly());
+        TransferLimits.Limits now = limits.limits(request.customerId());
+        if (approvals.neededForRaise(request.todayOnly() ? now.dailyLimit() : now.usualLimit(), request.limit())) {
+            return approvals.ask(caller, Approvals.Kind.TRANSFER_LIMIT, request.customerId(),
+                    Map.of("customerId", request.customerId(), "limit", request.limit(), "todayOnly", request.todayOnly()),
+                    "Daily transfer limit of customer " + request.customerId() + " raised to "
+                            + request.limit().toPlainString() + " INR" + (request.todayOnly() ? " for today" : ""));
+        }
+        return ResponseEntity.ok(limits.setByStaff(request.customerId(), request.limit(), request.todayOnly()));
     }
 
+    /** Back to the bank's limit. When that is higher than staff set, it is a raise, and waits as one. */
     @DeleteMapping
-    public TransferLimits.Limits resetByStaff(@RequestParam Long customerId) {
+    public ResponseEntity<?> resetByStaff(@RequestParam Long customerId, Authentication caller) {
         customers.requireExists(customerId);
-        return limits.resetByStaff(customerId);
+        TransferLimits.Limits now = limits.limits(customerId);
+        BigDecimal current = now.todayLimit() != null ? now.todayLimit()
+                : now.staffLimit() != null ? now.staffLimit() : now.bankLimit();
+        if (approvals.neededForRaise(current, now.bankLimit())) {
+            return approvals.ask(caller, Approvals.Kind.TRANSFER_LIMIT_RESET, customerId, Map.of("customerId", customerId),
+                    "Daily transfer limit of customer " + customerId + " back to the bank's "
+                            + now.bankLimit().toPlainString() + " INR");
+        }
+        return ResponseEntity.ok(limits.resetByStaff(customerId));
     }
 
     @PutMapping("/own")

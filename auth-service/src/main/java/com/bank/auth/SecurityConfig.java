@@ -20,6 +20,8 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder decoder) throws Exception {
         return ServiceSecurity.build(http, decoder, requests -> requests
+                // Staff add and approve colleagues.
+                .requestMatchers("/api/auth/staff", "/api/auth/staff/**").hasRole("STAFF")
                 // Download my data: customers only, each their own. The gateway asks for it.
                 .requestMatchers(HttpMethod.GET, "/api/auth/my-data").hasRole("CUSTOMER")
                 .requestMatchers("/api/auth/**").hasAnyRole(ServiceSecurity.PEOPLE)

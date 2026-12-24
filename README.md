@@ -848,6 +848,36 @@ and `customer_transfer_limits.parent_limit`. Events: `CHILD_LINKED`, `CHILD_UNLI
 `PARENT_LIMIT` or `PARENT_LIMIT_REMOVED`. **Download my data** includes a parent's pocket money settings and the
 parent's limit.
 
+### Second approval
+
+Some staff actions happen only once a **second member of staff** approves them, so one person can't move large
+amounts or raise limits alone:
+
+- deposits, withdrawals and staff transfers of `APPROVAL_AMOUNT` (50,000.00) or more, counted in rupees for
+  accounts in other currencies;
+- any increase of an overdraft limit;
+- any raise of a customer's daily transfer limit, lasting or for today (also **Back to the bank's limit** when that
+  is higher);
+- credit card limits of `APPROVAL_CARD_LIMIT` (10,000.00) or more, on a new card or a raised limit.
+
+Lowering things, and anything smaller, happens at once. The action answers `202` with the request instead of
+the result, and the app says it was sent for approval. Staff see waiting requests under **Approvals**
+(`GET /api/approvals` in `account-service`) and **Approve** or **Turn down** them (`POST /{id}/approve`,
+`POST /{id}/reject`); nobody can approve their own request, only take it back. On approval it is carried out by
+the same code as always, checked again then: if it can't be done (for example the money for a withdrawal isn't
+there), nothing changes and it keeps waiting. Requests lapse after 24 hours. `APPROVALS_ENABLED=false` turns it
+off. Migration V38 adds the `approvals` table; events `APPROVAL_REQUESTED`, `APPROVAL_APPROVED`,
+`APPROVAL_REJECTED` and `APPROVAL_CANCELLED` go in the audit log, and the action itself is recorded as done by
+whoever approved it.
+
+**Adding staff.** Under **Staff** (`/api/auth/staff` in `auth-service`), a member of staff adds a colleague with
+their email and a first password to share securely. While only one member of staff can sign in, they add the
+second alone, so that there is someone to approve their requests. After that, a new member of staff can't sign in
+until someone other than whoever added them approves them; whoever added them can take it back. Every member of
+staff is emailed about each addition and approval, and each is in the audit log (`STAFF_ADDED`,
+`STAFF_ADDED_PENDING`, `STAFF_APPROVED`, `STAFF_REJECTED`). Auth migration V10 adds `users.pending`,
+`added_by_user_id` and `approved_by_user_id`.
+
 ### Foreign currency accounts
 
 The bank's own currency is INR: every amount from before this, and every account opened without saying otherwise,

@@ -18,7 +18,8 @@ public class BankUserDetailsService implements UserDetailsService {
     @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String email) {
         // Emails are stored in lowercase, so sign-in does not depend on how they are typed.
-        return userRepository.findByEmail(email.trim().toLowerCase(Locale.ROOT))
+        // A member of staff waiting for approval is not known yet: the same answer as a wrong email.
+        return userRepository.findByEmail(email.trim().toLowerCase(Locale.ROOT)).filter(user -> !user.isPending())
                 .map(user -> new BankUserDetails(user.getId(), user.getEmail(), user.getPasswordHash(),
                         user.getRole(), user.getCustomerId()))
                 .orElseThrow(() -> new UsernameNotFoundException("Unknown user."));

@@ -10,4 +10,8 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     Optional<AppUser> findByCustomerId(Long customerId);
 
     boolean existsByRole(Role role);
+
+    long countByRoleAndPendingFalse(Role role);
+
+    java.util.List<AppUser> findByRoleOrderByCreatedAt(Role role);
 }

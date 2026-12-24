@@ -21,6 +21,13 @@ class AccountExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
     }
 
+    @ExceptionHandler(com.bank.account.card.CardPurchaseRefusedException.class)
+    ProblemDetail handleCardPurchaseRefused(com.bank.account.card.CardPurchaseRefusedException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());
+        problem.setProperty("refusedByControls", true);
+        return problem;
+    }
+
     @ExceptionHandler(TransferLimitExceededException.class)
     ProblemDetail handleTransferLimit(TransferLimitExceededException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_CONTENT, ex.getMessage());

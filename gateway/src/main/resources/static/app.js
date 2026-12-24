@@ -3402,12 +3402,13 @@ async function fetchCards(customerId) {
 async function selectCard(id, page = 0) {
   const version = ++selectionVersion;
   try {
-    const [card, transactions, statements, replacements, cashback] = await Promise.all([
+    const [card, transactions, statements, replacements, cashback, controls] = await Promise.all([
       api(`/api/cards/${id}`),
       api(`/api/cards/${id}/transactions?page=${page}&size=${CARD_PAGE_SIZE}`),
       api(`/api/cards/${id}/statements?size=12`).then((result) => result.content, () => []),
       api(`/api/cards/${id}/replacements`).catch(() => []),
       api(`/api/cards/${id}/cashback`).catch(() => null),
+      api(`/api/cards/${id}/controls`).catch(() => null),
     ]);
     if (version !== selectionVersion) return;
     state.card = card;
@@ -3415,6 +3416,7 @@ async function selectCard(id, page = 0) {
     state.cardStatements = statements;
     state.cardReplacements = replacements;
     state.cashback = cashback; // null: it could not be loaded
+    state.cardControls = controls; // null: they could not be loaded
     state.account = null;
     state.loan = null;
     state.cards = state.cards.map((existing) => (existing.id === card.id ? card : existing));
@@ -3919,6 +3921,7 @@ function cardPanel() {
       loanFact("Owed", el("span", { class: "money" }, moneyFormat.format(card.owed))),
       loanFact("Available", el("span", { class: "money" }, moneyFormat.format(card.available)))),
     cashbackSection(card, state.cashback),
+    open ? cardControlsSection(card, state.cardControls) : null,
     open && owes ? cardPaymentForm(card) : null,
     isStaff() && card.status === "ACTIVE" ? cardPurchaseForm(card) : null,
     isStaff() && open ? cardLimitForm(card) : null,
@@ -4063,6 +4066,10 @@ function cardPaymentForm(card) {
 function cardPurchaseForm(card) {
   const amount = el("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", "aria-label": "Amount" });
   const merchant = el("input", { name: "merchant", maxlength: "100", autocomplete: "off", placeholder: "Shop name", "aria-label": "Shop" });
+  const channel = el("select", { name: "channel" },
+    el("option", { value: "IN_STORE" }, "In store"), el("option", { value: "CONTACTLESS" }, "Contactless"),
+    el("option", { value: "ONLINE" }, "Online"));
+  const abroad = el("input", { type: "checkbox", name: "international" });
   const error = el("span", { class: "field-error", role: "alert" });
   const record = el("button", { type: "submit" }, "Record purchase");
   return el("div", {},
@@ -4084,10 +4091,11 @@ function cardPurchaseForm(card) {
         }
         cardAction(record, error, `/api/cards/${card.id}/purchases`, {
           method: "POST",
-          body: { amount: value, merchant: merchant.value.trim() },
+          body: { amount: value, merchant: merchant.value.trim(), channel: channel.value, international: abroad.checked },
         }, "Purchase recorded.");
       },
-    }, el("label", {}, "Shop", merchant), el("label", {}, "Amount", amount), record),
+    }, el("label", {}, "Shop", merchant), el("label", {}, "Amount", amount), el("label", {}, "How", channel),
+      el("label", { class: "checkbox-row" }, abroad, "Abroad"), record),
     error);
 }
 
@@ -5733,4 +5741,58 @@ function paymentAddressSection(customer) {
     form,
     remove ? el("div", { class: "button-row" }, remove) : null,
     error);
+}
+
+/* ---------- Card spending controls ---------- */
+
+/** Online, abroad and contactless use on or off, and a monthly cap. A purchase they stop is refused and explained. */
+function cardControlsSection(card, controls) {
+  if (!controls) return null;
+  const toggle = (name, checked, label) => el("label", { class: "checkbox-row" },
+    el("input", { type: "checkbox", name, checked: checked ? "" : null }), label);
+  const cap = el("input", { name: "monthlyCap", inputmode: "decimal", autocomplete: "off", placeholder: "No cap", value: controls.monthlyCap ?? "" });
+  const error = el("span", { class: "field-error", role: "alert" });
+  const save = el("button", { type: "submit" }, "Save controls");
+  const form = el("form", {
+    novalidate: "",
+    onsubmit: async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      const capValue = cap.value.trim().replace(/,/g, "");
+      if (capValue && (!AMOUNT_PATTERN.test(capValue) || Number(capValue) <= 0)) {
+        error.textContent = "Enter a monthly cap above zero, or leave it empty for none.";
+        return;
+      }
+      save.disabled = true;
+      try {
+        state.cardControls = await api(`/api/cards/${card.id}/controls`, {
+          method: "PUT",
+          body: {
+            online: event.target.elements.online.checked,
+            international: event.target.elements.international.checked,
+            contactless: event.target.elements.contactless.checked,
+            monthlyCap: capValue || null,
+          },
+        });
+        toast("Card controls saved.");
+        renderDetail();
+      } catch (failure) {
+        error.textContent = Object.values(failure.fieldErrors ?? {}).join(" ") || failure.message;
+        save.disabled = false;
+      }
+    },
+  },
+  toggle("online", controls.online, "Online purchases"),
+  toggle("international", controls.international, "Purchases abroad"),
+  toggle("contactless", controls.contactless, "Contactless payments"),
+  el("label", {}, "Most it can spend in a month", cap),
+  el("div", { class: "actions" }, save),
+  error);
+  const off = [!controls.online && "online", !controls.international && "abroad", !controls.contactless && "contactless"].filter(Boolean);
+  return el("details", { class: "goal spaced-top" },
+    el("summary", {}, off.length || controls.monthlyCap != null
+      ? `Spending controls: ${[off.length ? `${off.join(", ")} off` : null, controls.monthlyCap != null ? `cap ${moneyFormat.format(controls.monthlyCap)} a month` : null].filter(Boolean).join("; ")}`
+      : "Spending controls"),
+    el("p", { class: "muted" }, `Spent this month: ${moneyFormat.format(controls.monthSpent)}${controls.monthlyCap != null ? ` of ${moneyFormat.format(controls.monthlyCap)}` : ""}. A purchase these stop is refused, and you get an email saying why.`),
+    form);
 }

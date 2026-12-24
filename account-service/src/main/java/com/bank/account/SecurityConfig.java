@@ -62,6 +62,8 @@ class SecurityConfig {
                         "/api/cards/*/unfreeze", "/api/cards/freeze-all", "/api/cards/*/replace")
                 .hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.PUT, "/api/cards/*/cashback").hasAnyRole(ServiceSecurity.PEOPLE)
+                // Spending controls: the customer for their own card (CardService checks), or staff.
+                .requestMatchers(HttpMethod.PUT, "/api/cards/*/controls").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers("/api/cards", "/api/cards/**").hasRole("STAFF")
                 // Scheduled payments: customers and staff both set up, list and cancel them.
                 // ScheduledPaymentService checks that a customer only touches their own.

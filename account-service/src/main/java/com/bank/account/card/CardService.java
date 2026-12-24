@@ -18,6 +18,7 @@ import com.bank.account.statement.StatementPdf;
 import com.bank.account.statement.StatementPdf.Column;
 import com.bank.common.ConflictException;
 import com.bank.common.ResourceNotFoundException;
+import com.bank.common.idempotency.IdempotencyFilter;
 import com.bank.common.events.DomainEvents;
 import com.bank.common.security.Callers;
 import java.math.BigDecimal;
@@ -78,6 +79,7 @@ public class CardService {
     private final SecureRandom random = new SecureRandom();
     private final CardReplacements replacements;
     private final CardCashback cashback;
+    private final CardControls controls;
     private final ChildLinks childLinks;
 
     /**
@@ -92,6 +94,7 @@ public class CardService {
             AccountTransactionRepository accountLedger, CustomerServiceClient customerService,
             RetiredCustomers retiredCustomers, DomainEvents events, CardStatementRepository statements,
             SpendingAlerts spendingAlerts, RoundUps roundUps, CardReplacements replacements, CardCashback cashback,
+            CardControls controls,
             ChildLinks childLinks,
             @Value("${bank.cards.max-limit}") BigDecimal maxLimit,
             @Value("${bank.cards.annual-interest-rate}") BigDecimal annualInterestRate,
@@ -103,6 +106,7 @@ public class CardService {
         this.childLinks = childLinks;
         this.replacements = replacements;
         this.cashback = cashback;
+        this.controls = controls;
         this.warningPercent = warningPercent;
         this.statements = statements;
         this.terms = new StatementTerms(annualInterestRate, minimumPaymentPercent, minimumPayment, paymentDays);
@@ -170,8 +174,22 @@ public class CardService {
     }
 
     /** Staff only, standing in for the shops a real card would be used at. */
-    public CardResponse purchase(Long id, BigDecimal amount, String merchant) {
+    /**
+     * A purchase. The card's own controls are checked first (see CardControls): one they stop is refused, and the
+     * customer is told why, so the refusal is kept although the purchase isn't.
+     */
+    @Transactional(noRollbackFor = CardPurchaseRefusedException.class)
+    public CardResponse purchase(Long id, BigDecimal amount, String merchant, CardControls.Channel channel,
+            boolean international) {
         Card card = cards.findForUpdate(id).orElseThrow(() -> notFound(id));
+        var refusal = controls.refusal(card.getId(), amount, channel, international);
+        if (refusal.isPresent()) {
+            events.record("CARD_PURCHASE_BLOCKED", auditId(card), Map.of("customerId", card.getCustomerId(),
+                    "amount", amount, "accountEnding", card.getLastFour(), "reason", refusal.get()));
+            // Behind an Idempotency-Key a refusal would otherwise be undone, and the customer never told.
+            IdempotencyFilter.keepChangesOnFailure();
+            throw new CardPurchaseRefusedException(refusal.get());
+        }
         boolean wasBelowWarning = !nearlyFull(card);
         card.purchase(amount, LocalDate.now(clock));
         Card saved = cards.saveAndFlush(card);
@@ -306,6 +324,29 @@ public class CardService {
     }
 
     /** Staff only. */
+    /** The customer for their own card, or staff. Recorded in the audit log. */
+    public CardControls.Controls setControls(Authentication caller, Long id, boolean online, boolean international,
+            boolean contactless, BigDecimal monthlyCap) {
+        Card card = findForUpdate(caller, id);
+        controls.set(card.getId(), online, international, contactless, monthlyCap);
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("customerId", card.getCustomerId());
+        data.put("online", online);
+        data.put("international", international);
+        data.put("contactless", contactless);
+        if (monthlyCap != null) {
+            data.put("monthlyCap", monthlyCap);
+        }
+        events.record("CARD_CONTROLS_CHANGED", auditId(card), data);
+        return controls.of(card.getId());
+    }
+
+    @Transactional(readOnly = true)
+    public CardControls.Controls controls(Authentication caller, Long id) {
+        Card card = cards.findById(id).filter(found -> mayUse(caller, found)).orElseThrow(() -> notFound(id));
+        return controls.of(card.getId());
+    }
+
     public CardResponse changeLimit(Long id, BigDecimal creditLimit) {
         requireAllowedLimit(creditLimit);
         Card card = cards.findForUpdate(id).orElseThrow(() -> notFound(id));

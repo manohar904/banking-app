@@ -848,6 +848,22 @@ and `customer_transfer_limits.parent_limit`. Events: `CHILD_LINKED`, `CHILD_UNLI
 `PARENT_LIMIT` or `PARENT_LIMIT_REMOVED`. **Download my data** includes a parent's pocket money settings and the
 parent's limit.
 
+### Card spending controls
+
+On a card's page, **Spending controls** let the customer (or staff) turn **online purchases**, **purchases abroad**
+and **contactless payments** on or off, and set the **most it can spend in a calendar month**. A card allows
+everything until something is turned off; chip and PIN at home is never stopped by these (freezing the card
+still stops everything). The page shows what the card has spent this month.
+
+A purchase the controls stop is refused (`422`, with `refusedByControls`), nothing is charged, and the customer
+always gets a notification and an email saying what was refused and why, so an attempt by someone else doesn't go
+unnoticed. That notice is kept even when the request carried an Idempotency-Key.
+
+Purchases (`POST /api/cards/{id}/purchases`, recorded by staff in place of a shop) now say how they were made:
+`channel` is `IN_STORE` (the default), `CONTACTLESS` or `ONLINE`, and `international` is true for one made abroad.
+The controls are `GET`/`PUT /api/cards/{id}/controls` (`online`, `international`, `contactless`, `monthlyCap`, null
+for none). Migration V40 adds `card_controls`; events `CARD_CONTROLS_CHANGED` and `CARD_PURCHASE_BLOCKED`.
+
 ### Pay by name
 
 A customer can pick a **payment name**, shown as `name@bank` (for example `ramu.k@bank`), that others pay instead

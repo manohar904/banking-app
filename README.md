@@ -501,6 +501,19 @@ The account's owner and staff can set them up.
 API: `GET /api/accounts/{id}/round-up` (204 when off), `PUT /api/accounts/{id}/round-up` with
 `{"savingsAccountId", "roundTo"}` (1, 5 or 10), and `DELETE /api/accounts/{id}/round-up`.
 
+### Auto-sweep
+
+A checking account can keep a chosen amount and move the rest to savings by itself. On the account's page, **Turn on
+auto-sweep** picks the savings account (one of the same customer's) and the amount to keep; the card then shows what
+was moved this month and in total, with **Change** and **Turn off**. Once a day, normally just after midnight, what
+is over that amount moves; the first time is the day after it is turned on or changed. Less than 1.00 over is left
+alone, and an overdraft is never used.
+
+Each sweep is a pair of ledger entries (`SWEEP_OUT` and `SWEEP_IN`, sharing a transfer id). As with round-ups,
+statements count them, spending alerts and the daily transfer limit don't. Each sends a transaction email. Rupee
+accounts only. API: `GET`, `PUT` (`{"savingsAccountId", "keepAmount"}`) and `DELETE /api/accounts/{id}/sweep`.
+Migration V42 adds `auto_sweeps`.
+
 ### Account nicknames
 
 Any account can be given a name of up to 30 characters, such as "Bills" or "Rainy day". On the account's
@@ -983,7 +996,7 @@ table, and the rupee value and conversion details on each entry.
 A customer can download everything the bank holds about them: **Download my data** at the top of the page gives a
 ZIP with a `README.txt` and one JSON file per kind of thing (profile, Help conversations and messages,
 notifications, sign-in details and known browsers, accounts including joint ones, transactions, categories, goals,
-pots, round-ups, budgets, fixed and recurring deposits, cards and their statements and cashback, loans and repayments, payees,
+pots, round-ups, auto-sweep, budgets, fixed and recurring deposits, cards and their statements and cashback, loans and repayments, payees,
 scheduled payments, money requests, disputes, flagged payments and the daily transfer limit). Times are in UTC.
 
 Left out on purpose: the password hash, sign-in and transfer codes, which member of staff did what, staff's notes

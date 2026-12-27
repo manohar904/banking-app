@@ -597,6 +597,26 @@
     </form>
   </dialog>
 
+  <dialog id="sweep-dialog">
+    <form id="sweep-form" method="dialog" novalidate>
+      <h2 id="sweep-title">Turn on auto-sweep</h2>
+      <p class="muted">Once a day, anything in this account over the amount you keep moves to your savings. The first time is tomorrow. You can move it back whenever you like.</p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Keep in this account
+        <input name="keepAmount" inputmode="decimal" autocomplete="off" placeholder="5000.00" required>
+        <span class="field-error" data-error-for="keepAmount"></span>
+      </label>
+      <label>Move the rest to
+        <select name="savingsAccountId"></select>
+        <span class="field-error" data-error-for="savingsAccountId"></span>
+      </label>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="round-up-dialog">
     <form id="round-up-form" method="dialog" novalidate>
       <h2 id="round-up-title">Turn on round-ups</h2>

@@ -458,6 +458,7 @@ final class TransactionMessages {
             case "RECURRING_DEPOSIT_NOT_TAKEN" ->
                     "Recurring deposit payment of %s could not be taken from your account ending %s";
             case "RECURRING_DEPOSIT_PAID_OUT" -> "Recurring deposit paid out: %s into your account ending %s";
+            case "AUTO_SWEEP_MOVED" -> "Auto-sweep moved %s to savings from your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";

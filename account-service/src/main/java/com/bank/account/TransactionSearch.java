@@ -36,7 +36,7 @@ public class TransactionSearch {
     public static final Set<TransactionType> MONEY_IN = EnumSet.of(TransactionType.DEPOSIT, TransactionType.TRANSFER_IN,
             TransactionType.LOAN_PAYOUT, TransactionType.INTEREST, TransactionType.ROUND_UP_IN,
             TransactionType.CASHBACK, TransactionType.FIXED_DEPOSIT_IN,
-            TransactionType.RECURRING_DEPOSIT_IN, TransactionType.REFUND);
+            TransactionType.RECURRING_DEPOSIT_IN, TransactionType.SWEEP_IN, TransactionType.REFUND);
 
     /** Most account numbers one search may look for (a payee name can match several payees). */
     static final int MAX_ACCOUNT_NUMBERS = 20;

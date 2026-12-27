@@ -357,7 +357,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits, recurringDeposits] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits, recurringDeposits, sweep] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -373,6 +373,7 @@ async function selectAccount(id, transactionPage = 0) {
         ? api(`/api/accounts/${id}/pots`).catch(() => undefined) : undefined,
       api(`/api/accounts/${id}/fixed-deposits`).catch(() => undefined),
       api(`/api/accounts/${id}/recurring-deposits`).catch(() => undefined),
+      api(`/api/accounts/${id}/sweep`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -386,6 +387,7 @@ async function selectAccount(id, transactionPage = 0) {
     state.pots = pots; // the same, and for accounts other than savings
     state.fixedDeposits = fixedDeposits; // undefined: could not be loaded
     state.recurringDeposits = recurringDeposits; // the same
+    state.sweep = sweep; // null: off; undefined: could not be loaded
     state.holderNames = isStaff() ? await holderNames(account) : {};
     // Whose limit: the account's owner for staff, the signed-in customer (maybe a joint holder) otherwise.
     state.transferLimit = await api(isStaff() ? `/api/transfer-limit?customerId=${account.customerId}` : "/api/transfer-limit")
@@ -848,6 +850,8 @@ function entryLabel(entry) {
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
   if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
   if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "SWEEP_OUT") return `Auto-sweep to ${otherAccountText(entry.counterpartyAccountNumber)}`;
+  if (entry.type === "SWEEP_IN") return `Auto-sweep from ${otherAccountText(entry.counterpartyAccountNumber)}`;
   if (entry.type === "OVERDRAFT_INTEREST") return "Overdraft interest";
   if (entry.type === "CASHBACK") return "Card cashback";
   if (entry.type === "FIXED_DEPOSIT_OUT") return "Fixed deposit opened";
@@ -1551,6 +1555,63 @@ function confirmRemoveRoundUp(account) {
     }, "Turn off");
 }
 
+/* ---------- Auto-sweep ---------- */
+
+/** The savings accounts money can be swept to: rupee ones only. */
+function sweepTargets() {
+  return state.accounts.filter((other) => other.type === "SAVINGS" && (other.currency ?? "INR") === "INR");
+}
+
+/** What the account's auto-sweep has moved, or an offer to turn it on when there is a savings account. */
+function sweepSection(account, sweep) {
+  if (sweep === undefined) return null; // Could not be loaded; the rest of the page still works.
+  if (sweep === null) {
+    if (!sweepTargets().length || (account.currency ?? "INR") !== "INR") return null; // Nowhere for the money to go.
+    return el("div", { class: "goal goal-empty" },
+      el("p", { class: "muted" }, "Keep the amount you need in this account and move the rest to savings every day."),
+      el("button", { type: "button", onclick: () => openSweepDialog(account, null) }, "Turn on auto-sweep"));
+  }
+  const target = state.accounts.find((other) => other.id === sweep.savingsAccountId);
+  const targetText = target ? `${accountName(target)} ${target.accountNumber}` : sweep.savingsAccountNumber;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Auto-sweep"),
+      el("div", { class: "button-row" },
+        el("button", { type: "button", onclick: () => openSweepDialog(account, sweep) }, "Change"),
+        el("button", { type: "button", onclick: () => confirmRemoveSweep(account) }, "Turn off"))),
+    el("p", { class: "goal-amounts" },
+      el("span", { class: "money" }, moneyFormat.format(sweep.movedThisMonth)),
+      ` moved this month · ${moneyFormat.format(sweep.movedInTotal)} in total`),
+    el("p", { class: "muted" },
+      `Once a day, anything over ${moneyFormat.format(sweep.keepAmount)} moves to ${targetText}. Next on ${formatDay(sweep.nextOn)}.`));
+}
+
+let sweepAccount = null;
+
+function openSweepDialog(account, sweep) {
+  sweepAccount = account;
+  const form = $("sweep-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.savingsAccountId.replaceChildren(...sweepTargets()
+    .map((other) => el("option", { value: other.id, selected: other.id === sweep?.savingsAccountId ? "" : null },
+      `${accountName(other)} ${other.accountNumber}`)));
+  if (sweep) form.elements.keepAmount.value = Number(sweep.keepAmount).toFixed(2);
+  $("sweep-title").textContent = sweep ? "Change auto-sweep" : "Turn on auto-sweep";
+  $("sweep-dialog").showModal();
+}
+
+function confirmRemoveSweep(account) {
+  openConfirm("Turn off auto-sweep?",
+    "Money stays in this account from now on. What has been moved stays in your savings account.",
+    async () => {
+      await api(`/api/accounts/${account.id}/sweep`, { method: "DELETE" });
+      toast("Auto-sweep turned off.");
+      await selectAccount(account.id);
+    }, "Turn off");
+}
+
 /* ---------- Regular payments ---------- */
 
 /**
@@ -1765,7 +1826,7 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN", "RECURRING_DEPOSIT_IN", "REFUND"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN", "RECURRING_DEPOSIT_IN", "SWEEP_IN", "REFUND"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
@@ -1832,6 +1893,7 @@ function accountPanel() {
     budgetSection(account, state.budgets),
     spendingAlertSection(account, state.spendingAlert),
     account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
+    account.type === "CHECKING" ? sweepSection(account, state.sweep) : null,
     recurringSection(account, state.recurring),
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
@@ -1868,6 +1930,7 @@ const SEARCH_KINDS = [
   ["RECURRING_DEPOSIT", "Recurring deposits", [["type", "RECURRING_DEPOSIT_OUT"], ["type", "RECURRING_DEPOSIT_IN"]]],
   ["REFUND", "Refunds", [["type", "REFUND"]]],
   ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
+  ["SWEEP", "Auto-sweep", [["type", "SWEEP_OUT"], ["type", "SWEEP_IN"]]],
 ];
 
 /**
@@ -4998,6 +5061,21 @@ $("payee-form").onsubmit = (event) => {
     });
     toast("Payee saved.");
     await refreshPayees();
+  });
+};
+
+$("sweep-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = sweepAccount;
+  submitDialog($("sweep-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/sweep`, {
+      method: "PUT",
+      // As a string, so no cents are lost on the way.
+      body: { savingsAccountId: Number(form.elements.savingsAccountId.value), keepAmount: form.elements.keepAmount.value.trim().replace(/,/g, "") },
+    });
+    toast("Auto-sweep saved. It first runs tomorrow.");
+    await selectAccount(account.id);
   });
 };
 

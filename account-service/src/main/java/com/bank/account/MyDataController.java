@@ -56,6 +56,9 @@ class MyDataController {
                 .add("round-ups", """
                         select account_id, savings_account_id, round_to, created_at, updated_at
                         from round_ups where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
+                .add("auto-sweeps", """
+                        select account_id, savings_account_id, keep_amount, next_on, created_at, updated_at
+                        from auto_sweeps where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
                 .add("spending-alerts", """
                         select account_id, amount, created_at, updated_at
                         from spending_alerts where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)

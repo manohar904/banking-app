@@ -152,6 +152,11 @@ bank:
     # Takes the payments that are due and pays out the ones that have matured. Every hour, at 30 minutes past.
     enabled: true
     cron: "0 30 * * * *"
+  auto-sweep:
+    # Once a day, moves what a checking account holds over the amount its customer keeps in it to savings.
+    # Checked every hour, at 10 minutes past, so usually done just after midnight.
+    enabled: true
+    cron: "0 10 * * * *"
   approvals:
     # Second approval: these staff actions wait until a second member of staff approves them (Approvals).
     enabled: ${APPROVALS_ENABLED:true}

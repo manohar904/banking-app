@@ -65,6 +65,7 @@ public class GatewaySecurityConfig {
                         .loginProcessingUrl("/api/auth/login")
                         .usernameParameter("email")
                         .passwordParameter("password")
+                        .authenticationDetailsSource(SignInDetails::new)
                         .successHandler((request, response, authentication) -> {
                             // The session already has its new id here, which is the one to remember.
                             devices.signedIn(request, response, (SignedInUser) authentication.getPrincipal());

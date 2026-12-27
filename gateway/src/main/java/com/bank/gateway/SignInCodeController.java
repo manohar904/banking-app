@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.context.SecurityContext;
@@ -86,7 +87,9 @@ public class SignInCodeController {
         try {
             user = authService.post().uri("/internal/sign-in-codes")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("codeId", pending.codeId(), "code", body.code() == null ? "" : body.code()))
+                    .body(Map.of("codeId", pending.codeId(), "code", body.code() == null ? "" : body.code(),
+                            "browser", DeviceNames.browser(request.getHeader(HttpHeaders.USER_AGENT)),
+                            "network", DeviceNames.network(request.getRemoteAddr())))
                     .retrieve()
                     .body(SignedInUser.class);
         } catch (HttpClientErrorException.Unauthorized e) {

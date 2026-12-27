@@ -292,7 +292,7 @@ class GatewayTest {
     void theBrowsersAddressIsSentWithTheSignIn() throws Exception {
         browser.signIn();
 
-        assertThat(auth.lastSignInBody.get()).contains("\"clientAddress\":\"127.0.0.1\"");
+        assertThat(auth.lastSignInBody.get()).contains("\"clientAddress\":\"127.0.0.1\"", "\"network\":\"This computer\"", "\"browser\":");
     }
 
     @Test

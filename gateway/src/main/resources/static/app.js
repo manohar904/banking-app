@@ -4778,7 +4778,29 @@ $("home").onclick = async (event) => {
 
 async function openDevicesDialog() {
   showFormError($("devices-dialog").querySelector("form"), null);
+  $("sign-ins").open = false;
+  await renderSignIns();
   if (await renderDevices()) $("devices-dialog").showModal();
+}
+
+const SIGN_IN_OUTCOMES = {
+  SIGNED_IN: ["badge-money", "Signed in"],
+  WRONG_PASSWORD: ["badge-danger", "Wrong password"],
+  WRONG_CODE: ["badge-danger", "Wrong code"],
+};
+
+/** This person's own sign-ins and failed tries, newest first. The device list still works without them. */
+async function renderSignIns() {
+  const entries = await api("/api/auth/sign-ins").catch(() => null);
+  $("sign-ins").hidden = entries === null;
+  $("sign-ins-list").replaceChildren(...(entries?.length ? entries.map((entry) => {
+    const [style, label] = SIGN_IN_OUTCOMES[entry.outcome] ?? ["badge-off", entry.outcome];
+    return el("li", {},
+      el("div", {},
+        el("strong", {}, entry.browser),
+        el("p", { class: "muted" }, `${entry.network} · ${dateFormat.format(new Date(entry.at))}`)),
+      el("span", { class: `badge ${style}` }, label));
+  }) : [el("li", { class: "muted" }, "Nothing yet. Sign-ins from now on show here.")]));
 }
 
 /** Loads and shows the list. False if it could not be loaded. */

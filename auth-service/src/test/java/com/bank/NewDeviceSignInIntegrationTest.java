@@ -163,6 +163,57 @@ class NewDeviceSignInIntegrationTest {
     }
 
     @Test
+    void eachPersonSeesTheirOwnSignInsAndFailedTries() throws Exception {
+        long customer = newCustomerId();
+        long user = newLogin(customer);
+        String email = jdbc.queryForObject("select email from users where id = ?", String.class, user);
+        long stranger = newLogin(newCustomerId());
+
+        tryPassword("  " + email.toUpperCase() + " ", "wrong-password", "Firefox on Linux").andExpect(status().isUnauthorized());
+        tryPassword(uniqueEmail(), "wrong-password", "Firefox on Linux").andExpect(status().isUnauthorized());
+        tryPassword(email, "customer-password", "Chrome on Windows").andExpect(status().isOk()); // not yet a sign-in
+        signedIn(user, LAPTOP, "Chrome on Windows", "This computer").andExpect(status().isNoContent());
+
+        mockMvc.perform(as(gateway.forUser(user, "CUSTOMER", customer), get("/api/auth/sign-ins")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].outcome").value("SIGNED_IN"))
+                .andExpect(jsonPath("$[0].browser").value("Chrome on Windows"))
+                .andExpect(jsonPath("$[1].outcome").value("WRONG_PASSWORD"))
+                .andExpect(jsonPath("$[1].browser").value("Firefox on Linux"))
+                .andExpect(jsonPath("$[1].network").value("Internet"));
+        mockMvc.perform(as(gateway.forUser(stranger, "CUSTOMER", 1L), get("/api/auth/sign-ins")))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void wrongCodesAreKeptAndTriesOverTheLimitAreNot() throws Exception {
+        long user = newLogin(newCustomerId());
+        String email = jdbc.queryForObject("select email from users where id = ?", String.class, user);
+        UUID code = UUID.randomUUID();
+        jdbc.update("insert into sign_in_codes (id, user_id, purpose, code_hash, expires_at) "
+                + "values (?, ?, 'SIGN_IN', 'never-matches', now() + interval '5 minutes')", code, user);
+        for (int i = 0; i < 5; i++) { // the fifth throws the code away, and still counts
+            mockMvc.perform(as(tokens.forThisService(), post("/internal/sign-in-codes")).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"codeId\": \"" + code + "\", \"code\": \"000000\"}")).andExpect(status().is4xxClientError());
+        }
+        assertThat(jdbc.queryForList("select browser from sign_in_history where user_id = ? and outcome = 'WRONG_CODE'",
+                String.class, user)).hasSize(5).containsOnly("Unknown browser");
+
+        for (int i = 0; i < 8; i++) {
+            tryPassword(email, "wrong-password", "Firefox on Linux");
+        }
+        assertThat(jdbc.queryForObject("select count(*) from sign_in_history where user_id = ? "
+                + "and outcome = 'WRONG_PASSWORD'", Integer.class, user)).isEqualTo(5);
+    }
+
+    private ResultActions tryPassword(String email, String password, String browser) throws Exception {
+        return mockMvc.perform(as(tokens.forThisService(), post("/internal/authentications"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"email\": \"%s\", \"password\": \"%s\", \"browser\": \"%s\", \"network\": \"Internet\"}"
+                        .formatted(email, password, browser)));
+    }
+
+    @Test
     void browsersUnusedFor400DaysAreForgotten() throws Exception {
         long user = newLogin(newCustomerId());
         signedIn(user, LAPTOP, "Chrome on Windows", "This computer");

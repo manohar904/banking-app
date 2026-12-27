@@ -260,6 +260,16 @@ new once, at their next sign-in, as do browsers whose cookies were cleared. Brow
 days are forgotten. If `auth-service` can't be asked, the sign-in still goes ahead (the gateway logs a
 warning) and no message is sent.
 
+### Sign-in history
+
+**Devices** also has **Recent sign-ins**: the person's last 30 sign-ins, wrong passwords and wrong codes, with the
+browser, the kind of network and the time, so they can spot one that wasn't them. Customers and staff each see only
+their own. Tries refused by the [sign-in limits](#sign-in-limits) are not listed, so guessing can't fill the list,
+and a try with an email nobody has is not kept. Neither is the address. Entries are deleted after 90 days.
+
+`GET /api/auth/sign-ins` in `auth-service`; table `sign_in_history` (auth migration V11). **Download my data**
+includes them.
+
 ### Transaction emails
 
 Customers get an email for every deposit, withdrawal, transfer and loan payment, unless staff turn it off on the

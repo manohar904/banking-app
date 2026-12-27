@@ -65,9 +65,9 @@ public class InterestCertificates {
         List<Map<String, Object>> accounts = jdbc.queryForList("""
                 select a.account_number, a.type, a.currency,
                        coalesce((select sum(t.amount) from account_transactions t where t.account_id = a.id
-                                 and t.type = 'INTEREST' and t.created_at >= ? and t.created_at < ?), 0) as savings,
+                                 and t.type = 'INTEREST' and t.created_at >= ? and t.created_at < ?), 0) as interest,
                        coalesce((select sum(t.amount_inr) from account_transactions t where t.account_id = a.id
-                                 and t.type = 'INTEREST' and t.created_at >= ? and t.created_at < ?), 0) as savings_inr,
+                                 and t.type = 'INTEREST' and t.created_at >= ? and t.created_at < ?), 0) as interest_inr,
                        coalesce((select sum(d.interest_paid) from fixed_deposits d where d.account_id = a.id
                                  and d.closed_on between ? and ?), 0) as deposits
                 from accounts a where a.customer_id = ? and a.created_at < ?
@@ -85,15 +85,16 @@ public class InterestCertificates {
                         new Column("Fixed deposit interest", 1.4f, true), new Column("Total", 1.2f, true));
         BigDecimal totalInr = BigDecimal.ZERO.setScale(2);
         for (Map<String, Object> account : accounts) {
-            BigDecimal savings = (BigDecimal) account.get("savings");
+            // A deposit's interest is also an INTEREST entry in the account; what is left is savings interest.
+            BigDecimal interest = (BigDecimal) account.get("interest");
             BigDecimal deposits = (BigDecimal) account.get("deposits");
+            BigDecimal savings = interest.subtract(deposits);
             String currency = (String) account.get("currency");
             String in = "INR".equals(currency) ? "" : " " + currency;
             pdf.row(account.get("account_number") + " (" + account.get("type").toString().toLowerCase() + ")",
                     StatementPdf.money(savings) + in, StatementPdf.money(deposits) + in,
-                    StatementPdf.money(savings.add(deposits)) + in);
-            // Fixed deposits are only ever in rupees.
-            totalInr = totalInr.add((BigDecimal) account.get("savings_inr")).add(deposits);
+                    StatementPdf.money(interest) + in);
+            totalInr = totalInr.add((BigDecimal) account.get("interest_inr"));
         }
         pdf.summary("Total interest earned", StatementPdf.money(totalInr) + " INR")
                 .summary("Tax deducted at source", "None")

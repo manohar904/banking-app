@@ -51,21 +51,6 @@ class StaffRolesIntegrationTest extends BankApiTest {
         }
     }
 
-    @Test
-    void aTellerTakesBackOnlyTheirOwnRequest() throws Exception {
-        long account = createAccount(newCustomerId(), "CHECKING");
-        String teller = gateway.forStaff(13L, StaffRole.TELLER);
-        String colleague = gateway.forStaff(14L, StaffRole.TELLER);
-        mockMvc.perform(as(teller, post("/api/accounts/{id}/deposit", account)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"amount\": 90000}")).andExpect(status().isAccepted());
-        Long request = jdbc.queryForObject("select max(id) from approvals where requested_by_user_id = 13", Long.class);
-
-        mockMvc.perform(as(colleague, post("/api/approvals/{id}/approve", request))).andExpect(status().isForbidden());
-        mockMvc.perform(as(colleague, post("/api/approvals/{id}/reject", request))).andExpect(status().isForbidden());
-        mockMvc.perform(as(teller, post("/api/approvals/{id}/reject", request))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CANCELLED"));
-    }
-
     private static MockHttpServletRequestBuilder money(long account, String what) {
         return post("/api/accounts/{id}/" + what, account).contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 5}");
     }

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.bank.common.security.StaffRole;
 import com.jayway.jsonpath.JsonPath;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.Test;
@@ -129,6 +130,20 @@ class ApprovalsIntegrationTest extends BankApiTest {
                 .content("{\"creditLimit\": 15000.00}")).andExpect(status().isAccepted());
         mockMvc.perform(as(staff(ASHA), put("/api/cards/{id}/limit", card)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"creditLimit\": 5000.00}")).andExpect(status().isOk());
+    }
+
+    @Test
+    void aTellerTakesBackOnlyTheirOwnRequest() throws Exception {
+        long account = createAccount(newCustomerId(), "CHECKING");
+        String teller = gateway.forStaff(213L, StaffRole.TELLER);
+        String colleague = gateway.forStaff(214L, StaffRole.TELLER);
+        long request = idOf(mockMvc.perform(as(teller, post("/api/accounts/{id}/deposit", account))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": 90000}")).andExpect(status().isAccepted()));
+
+        mockMvc.perform(as(colleague, post("/api/approvals/{id}/approve", request))).andExpect(status().isForbidden());
+        mockMvc.perform(as(colleague, post("/api/approvals/{id}/reject", request))).andExpect(status().isForbidden());
+        mockMvc.perform(as(teller, post("/api/approvals/{id}/reject", request))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
     }
 
     private MockHttpServletRequestBuilder money(long staff, long account, String action, String amount) {

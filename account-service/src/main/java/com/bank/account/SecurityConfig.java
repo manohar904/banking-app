@@ -32,6 +32,8 @@ class SecurityConfig {
                 // A customer sets up round-ups on their own accounts; @PreAuthorize keeps them to their own.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/round-up").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/round-up").hasAnyRole(ServiceSecurity.PEOPLE)
+                // Only the customer says who their nominees are; staff read them.
+                .requestMatchers(HttpMethod.PUT, "/api/accounts/*/nominees").hasRole("CUSTOMER")
                 // Likewise auto-sweep.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/sweep").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/sweep").hasAnyRole(ServiceSecurity.PEOPLE)

@@ -537,6 +537,17 @@ scheduled payment, a fixed or recurring deposit, or pocket money paid from it is
 API: `POST /api/accounts/{id}/reactivate`, staff only; accounts carry `dormantSince`. Events `ACCOUNT_DORMANT` and
 `ACCOUNT_REACTIVATED`. Migration V45.
 
+### Nominees
+
+An account's owner can name up to four people to receive the money in it if they die, each with a relationship and a
+share; the shares add up to 100%. **Nominees** is on the account's page. Staff see them but can't change them, and
+joint holders don't see them. It is a record for the bank to act on: nothing is paid out by itself. The owner is
+always emailed when they change, without the names.
+
+API: `GET` and `PUT /api/accounts/{id}/nominees` (`{"nominees": [{"name", "relationship", "sharePercent"}]}`; an empty
+list removes them). Event `NOMINEES_CHANGED` with only how many there are. Migration V46 adds `account_nominees`.
+**Download my data** includes them.
+
 ### Account nicknames
 
 Any account can be given a name of up to 30 characters, such as "Bills" or "Rainy day". On the account's

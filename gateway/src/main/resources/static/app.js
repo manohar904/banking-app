@@ -365,7 +365,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits, recurringDeposits, sweep] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits, recurringDeposits, sweep, nominees] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -382,6 +382,8 @@ async function selectAccount(id, transactionPage = 0) {
       api(`/api/accounts/${id}/fixed-deposits`).catch(() => undefined),
       api(`/api/accounts/${id}/recurring-deposits`).catch(() => undefined),
       api(`/api/accounts/${id}/sweep`).catch(() => undefined),
+      // Refused for a joint holder: only the owner's.
+      api(`/api/accounts/${id}/nominees`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -396,6 +398,7 @@ async function selectAccount(id, transactionPage = 0) {
     state.fixedDeposits = fixedDeposits; // undefined: could not be loaded
     state.recurringDeposits = recurringDeposits; // the same
     state.sweep = sweep; // null: off; undefined: could not be loaded
+    state.nominees = nominees; // undefined: not this customer's to see, or could not be loaded
     state.holderNames = isStaff() ? await holderNames(account) : {};
     // Whose limit: the account's owner for staff, the signed-in customer (maybe a joint holder) otherwise.
     state.transferLimit = await api(isStaff() ? `/api/transfer-limit?customerId=${account.customerId}` : "/api/transfer-limit")
@@ -1067,6 +1070,58 @@ async function holderNames(account) {
 const isJoint = (account) => (account.jointHolderIds?.length ?? 0) > 0;
 
 /** Who holds the account: staff see and change it; a holder is told how a joint account works. */
+const RELATIONSHIPS = {
+  SPOUSE: "Husband or wife", CHILD: "Child", PARENT: "Parent", SIBLING: "Brother or sister", FRIEND: "Friend", OTHER: "Other",
+};
+
+/** Who gets the money if the owner dies. The owner changes them; staff only see them. */
+function nomineesSection(account, nominees) {
+  if (!nominees) return null;
+  if (!nominees.length) {
+    return el("div", { class: "goal goal-empty" },
+      el("p", { class: "muted" }, isStaff() ? "No nominees named for this account." : "Name who should receive the money in this account if you die."),
+      isStaff() ? null : el("button", { type: "button", onclick: () => openNomineesDialog(account, nominees) }, "Add nominees"));
+  }
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Nominees"),
+      isStaff() ? null : el("button", { type: "button", onclick: () => openNomineesDialog(account, nominees) }, "Change")),
+    el("ul", { class: "recurring-list" }, ...nominees.map((nominee) => el("li", { class: "recurring-item" },
+      el("span", {}, nominee.name, " ", el("span", { class: "muted" }, RELATIONSHIPS[nominee.relationship] ?? nominee.relationship)),
+      el("span", { class: "money" }, `${nominee.sharePercent}%`)))),
+    el("p", { class: "muted" }, "They receive the money in this account if its owner dies, once the bank has checked who they are."));
+}
+
+const MAX_NOMINEES = 4;
+
+/** Four rows; one without a name is left out. */
+function openNomineesDialog(account, nominees) {
+  const rows = Array.from({ length: MAX_NOMINEES }, (_, i) => {
+    const known = nominees[i];
+    const label = `nominee ${i + 1}`;
+    return {
+      name: el("input", { maxlength: "100", autocomplete: "off", value: known?.name ?? "", placeholder: "Full name", "aria-label": `Name of ${label}` }),
+      relationship: el("select", { "aria-label": `Relationship of ${label}` }, ...Object.entries(RELATIONSHIPS).map(([value, text]) =>
+        el("option", value === known?.relationship ? { value, selected: "" } : { value }, text))),
+      share: el("input", { inputmode: "numeric", autocomplete: "off", maxlength: "3", value: known ? String(known.sharePercent) : "", placeholder: "%", "aria-label": `Share of ${label} in percent` }),
+    };
+  });
+  openFormDialog("Nominees", "Who should receive the money in this account if you die, and what share. The shares add up to 100%. Leave a name empty to leave that person out.",
+    rows.map((row) => el("div", { class: "money-form" }, row.name, row.relationship, row.share)),
+    "Save", async () => {
+      const chosen = rows.filter((row) => row.name.value.trim()).map((row) => ({
+        name: row.name.value.trim(), relationship: row.relationship.value, sharePercent: Number(row.share.value.trim().replace("%", "")),
+      }));
+      if (chosen.some((row) => !Number.isInteger(row.sharePercent) || row.sharePercent < 1)
+        || (chosen.length && chosen.reduce((sum, row) => sum + row.sharePercent, 0) !== 100)) {
+        throw new ApiError("Give each person a whole share, adding up to 100%.", 400);
+      }
+      await api(`/api/accounts/${account.id}/nominees`, { method: "PUT", body: { nominees: chosen } });
+      toast(chosen.length ? "Nominees saved." : "Nominees removed.");
+      await selectAccount(account.id);
+    });
+}
+
 /** Says why money can't leave a dormant account; staff can reactivate it. */
 function dormantSection(account) {
   if (!account.dormantSince) return null;
@@ -1935,6 +1990,7 @@ function accountPanel() {
     account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
     account.type === "CHECKING" ? sweepSection(account, state.sweep) : null,
     recurringSection(account, state.recurring),
+    nomineesSection(account, state.nominees),
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
     transactionSearchForm(account),

@@ -1117,17 +1117,19 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
-    void aDormantAccountIsToldEvenWithTransactionEmailsOff() throws Exception {
+    void aDormantAccountAndNewNomineesAreToldEvenWithTransactionEmailsOff() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);
         jdbc.update("update customers set transaction_emails_enabled = false where id = ?", customer);
         String data = "\",\"data\":{\"customerId\":" + customer + ",\"accountEnding\":\"2277\",\"months\":24}}";
         transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"ACCOUNT_DORMANT" + data);
         transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"ACCOUNT_REACTIVATED" + data);
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"NOMINEES_CHANGED" + data);
         transactionEmails.sendPending();
 
         assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
-                "Your account ending 2277 is now dormant", "Your account ending 2277 can be used again");
+                "Your account ending 2277 is now dormant", "Your account ending 2277 can be used again",
+                "The nominees of your account ending 2277 were removed");
     }
 
     @Test

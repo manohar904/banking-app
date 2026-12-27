@@ -36,11 +36,11 @@ class MyDataController {
                 .add("accounts", """
                         select id, account_number, type, currency, nickname, balance, set_aside, overdraft_limit,
                                case when customer_id = ? then 'owner' else 'joint holder' end as you_are,
-                               created_at, updated_at, next_interest_on
+                               created_at, updated_at, next_interest_on, dormant_since
                         from accounts where id in %s order by id""".formatted(MY_ACCOUNTS), c, c, c)
                 .add("account-transactions", """
                         select id, account_id, type, amount, amount_inr, balance_after, counterparty_account_number, transfer_id,
-                               original_amount, original_currency, exchange_rate, loan_id, card_id, by_customer, created_at
+                               original_amount, original_currency, exchange_rate, loan_id, card_id, biller_name, by_customer, created_at
                         from account_transactions where account_id in %s order by account_id, id"""
                         .formatted(MY_ACCOUNTS), c, c)
                 .add("transaction-categories", """
@@ -56,6 +56,9 @@ class MyDataController {
                 .add("round-ups", """
                         select account_id, savings_account_id, round_to, created_at, updated_at
                         from round_ups where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
+                .add("auto-sweeps", """
+                        select account_id, savings_account_id, keep_amount, next_on, created_at, updated_at
+                        from auto_sweeps where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
                 .add("spending-alerts", """
                         select account_id, amount, created_at, updated_at
                         from spending_alerts where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)
@@ -67,6 +70,15 @@ class MyDataController {
                         select id, account_id, principal, term_months, annual_rate, early_annual_rate, opened_on,
                                matures_on, status, interest_paid, closed_on, created_at
                         from fixed_deposits where account_id in %s order by id""".formatted(MY_ACCOUNTS), c, c)
+                .add("recurring-deposits", """
+                        select id, account_id, monthly_amount, term_months, annual_rate, early_annual_rate, opened_on,
+                               matures_on, status, interest_paid, closed_on, created_at
+                        from recurring_deposits where account_id in %s order by id""".formatted(MY_ACCOUNTS), c, c)
+                .add("recurring-deposit-payments", """
+                        select deposit_id, number, amount, paid_on
+                        from recurring_deposit_payments
+                        where deposit_id in (select id from recurring_deposits where account_id in %s)
+                        order by deposit_id, number""".formatted(MY_ACCOUNTS), c, c)
                 .add("overdraft-interest", """
                         select account_id, month, amount, charged_at
                         from overdraft_interest_months where account_id in %s order by account_id, month"""
@@ -106,12 +118,17 @@ class MyDataController {
                         select id, from_account_id, to_account_number, amount, day_of_month, reference, status,
                                next_payment_on, last_sent_on, problem, created_at, cancelled_at
                         from scheduled_payments where customer_id = ? order by id""", c)
+                .add("bill-payments", """
+                        select p.id, p.account_id, b.name as biller, p.reference, p.amount, p.paid_at
+                        from bill_payments p join billers b on b.id = p.biller_id
+                        where p.customer_id = ? order by p.id""", c)
                 .add("money-requests", """
                         select id,
                                case when requester_customer_id = ? then 'you asked' else 'you were asked' end as direction,
-                               amount, note, status, created_at, expires_at, answered_at, split_id
+                               amount, note, status, created_at, expires_at, answered_at, split_id,
+                               case when requester_customer_id = ? then payer_address end as you_asked
                         from money_requests where requester_customer_id = ? or payer_customer_id = ? order by id""",
-                        c, c, c)
+                        c, c, c, c)
                 .add("disputes", """
                         select id, card_transaction_id, account_transaction_id, amount, reason, details, answer, status,
                                created_at, resolved_at

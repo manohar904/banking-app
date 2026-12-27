@@ -44,7 +44,10 @@ public class AuthServiceAuthenticationProvider implements AuthenticationProvider
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("email", authentication.getName(),
                             "password", String.valueOf(authentication.getCredentials()),
-                            "clientAddress", clientAddress(authentication)))
+                            "clientAddress", clientAddress(authentication),
+                            "browser", authentication.getDetails() instanceof SignInDetails details
+                                    ? details.browser() : DeviceNames.browser(null),
+                            "network", DeviceNames.network(clientAddress(authentication))))
                     .retrieve()
                     .toEntity(Answer.class);
         } catch (HttpClientErrorException.Unauthorized e) {

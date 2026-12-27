@@ -42,6 +42,7 @@ public class InternalLoginController {
     private final AppUserRepository users;
     private final SignInCodes codes;
     private final KnownDevices knownDevices;
+    private final SignInHistory history;
 
     /**
      * Checks a password for the gateway, which then holds the session. For someone with two-step
@@ -67,6 +68,7 @@ public class InternalLoginController {
                     .getPrincipal();
         } catch (AuthenticationException e) {
             metrics.counter("bank.signins", "outcome", "failure").increment();
+            history.wrongPassword(request.email(), request.browser(), request.network());
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Incorrect email or password.");
         }
         signInLimiter.forgiveAttemptFrom(request.clientAddress());
@@ -91,11 +93,15 @@ public class InternalLoginController {
     /** Finishes a two-step sign-in: 401 for a wrong code, 410 when it must be started again. */
     @PostMapping("/sign-in-codes")
     public VerifiedUserResponse checkSignInCode(@RequestBody CodeCheckRequest request) {
+        Long owner = history.ownerOf(request.codeId());
         long userId;
         try {
             userId = codes.check(request.codeId(), SignInCodes.Purpose.SIGN_IN, request.code());
         } catch (ResponseStatusException e) {
             metrics.counter("bank.signins", "outcome", "wrong-code").increment();
+            if (owner != null) {
+                history.wrongCode(owner, request.browser(), request.network());
+            }
             throw e;
         }
         AppUser login = users.findById(userId)
@@ -107,11 +113,13 @@ public class InternalLoginController {
 
     /**
      * The gateway reports each finished sign-in here, with which browser it was. A browser the person
-     * has not signed in from before gets them an email and a notification; see KnownDevices.
+     * has not signed in from before gets them an email and a notification; see KnownDevices. Kept in their
+     * sign-in history too.
      */
     @PostMapping("/users/{userId}/sign-ins")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void signedIn(@PathVariable long userId, @Valid @RequestBody SignInDeviceRequest request) {
+        history.signedIn(userId, request.browser(), request.network());
         if (knownDevices.signedIn(userId, request.device(), request.browser(), request.network())) {
             metrics.counter("bank.signins.new-device").increment();
         }

@@ -14,7 +14,7 @@ import java.util.List;
  * or null. setAside is the part of the balance in savings pots; overdraftLimit how far below zero a checking
  * account may go; available what can be taken out, counting both. jointHolderIds are the other customers who
  * hold it (filled in when accounts are read; null otherwise). currency is INR or a foreign currency (ExchangeRates);
- * every amount of the account is in it.
+ * every amount of the account is in it. dormantSince is set while the account is dormant (DormantAccounts).
  */
 public record AccountResponse(
         Long id,
@@ -31,7 +31,8 @@ public record AccountResponse(
         BigDecimal overdraftLimit,
         BigDecimal available,
         List<Long> jointHolderIds,
-        String currency) {
+        String currency,
+        Instant dormantSince) {
 
     public static AccountResponse from(Account account) {
         return new AccountResponse(
@@ -49,17 +50,20 @@ public record AccountResponse(
                 account.getOverdraftLimit(),
                 account.available(),
                 null,
-                account.getCurrency());
+                account.getCurrency(),
+                account.getDormantSince());
     }
 
     public AccountResponse withAnnualInterestRate(BigDecimal rate) {
         return new AccountResponse(id, accountNumber, type, balance, customerId, createdAt, updatedAt, nextInterestOn,
-                rate, nickname, setAside, overdraftLimit, available, jointHolderIds, currency);
+                rate, nickname, setAside, overdraftLimit, available, jointHolderIds, currency,
+                dormantSince);
     }
 
     /** The other customers who hold the account with its owner; an empty list when it is not joint. */
     public AccountResponse withJointHolders(List<Long> holders) {
         return new AccountResponse(id, accountNumber, type, balance, customerId, createdAt, updatedAt, nextInterestOn,
-                annualInterestRate, nickname, setAside, overdraftLimit, available, List.copyOf(holders), currency);
+                annualInterestRate, nickname, setAside, overdraftLimit, available, List.copyOf(holders), currency,
+                dormantSince);
     }
 }

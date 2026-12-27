@@ -8,7 +8,8 @@ import java.time.Instant;
 
 /**
  * category is filled in for money going out, and null for money coming in. originalAmount, originalCurrency and
- * exchangeRate say what was sent, in which currency and at which rate, when money arrived converted.
+ * exchangeRate say what was sent, in which currency and at which rate, when money arrived converted. billerName is who a bill
+ * was paid to.
  */
 public record TransactionResponse(
         Long id,
@@ -21,7 +22,8 @@ public record TransactionResponse(
         SpendingCategory category,
         BigDecimal originalAmount,
         String originalCurrency,
-        BigDecimal exchangeRate) {
+        BigDecimal exchangeRate,
+        String billerName) {
 
     /** An entry's category after it was changed. chosen is false when it comes from the entry's type. */
     public record CategoryView(Long transactionId, SpendingCategory category, boolean chosen) {
@@ -39,11 +41,12 @@ public record TransactionResponse(
                 null,
                 transaction.getOriginalAmount(),
                 transaction.getOriginalCurrency(),
-                transaction.getExchangeRate());
+                transaction.getExchangeRate(),
+                transaction.getBillerName());
     }
 
     public TransactionResponse withCategory(SpendingCategory newCategory) {
         return new TransactionResponse(id, accountId, type, amount, balanceAfter, counterpartyAccountNumber, createdAt,
-                newCategory, originalAmount, originalCurrency, exchangeRate);
+                newCategory, originalAmount, originalCurrency, exchangeRate, billerName);
     }
 }

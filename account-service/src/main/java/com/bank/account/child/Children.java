@@ -230,7 +230,9 @@ public class Children {
         String problem = from == null || to == null ? "The account it is paid from or into was closed."
                 : from.available().compareTo(amount) < 0
                         ? "Not enough money in the account ending " + ending(from) + " on " + today + "."
-                        : null;
+                        : from.getDormantSince() != null
+                                ? "The account ending " + ending(from) + " is dormant. Ask the bank to reactivate it."
+                                : null;
         if (problem == null) {
             accountService.transfer(from.getId(), to.getAccountNumber(), amount);
             events.record("POCKET_MONEY_PAID", childId,

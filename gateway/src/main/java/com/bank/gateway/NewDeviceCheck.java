@@ -25,7 +25,8 @@ import org.springframework.web.client.RestClientException;
 /**
  * Lets the auth service tell a customer when a browser they have not used before signs in to their
  * account. Each browser gets a random id in a long-lived cookie, which outlasts sessions; after each
- * sign-in its hash is sent to the auth service, which remembers the ones it has seen.
+ * sign-in its hash is sent to the auth service, which remembers the ones it has seen. Staff
+ * sign-ins are reported too, for their sign-in history, but staff are not told about new browsers.
  *
  * <p>The cookie is not a key to anything: it does not sign anyone in, and someone who copied it would
  * only avoid one alert, after already having the password. A problem here never stops a sign-in.
@@ -53,9 +54,6 @@ class NewDeviceCheck {
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(COOKIE, device)
                 .httpOnly(true).secure(request.isSecure()).sameSite("Strict").path("/").maxAge(REMEMBER_FOR)
                 .build().toString());
-        if (user.customerId() == null) {
-            return; // Staff have no customer record to tell.
-        }
         try {
             authService.post().uri("/internal/users/{userId}/sign-ins", user.userId())
                     .contentType(MediaType.APPLICATION_JSON)

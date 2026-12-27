@@ -292,7 +292,7 @@ class GatewayTest {
     void theBrowsersAddressIsSentWithTheSignIn() throws Exception {
         browser.signIn();
 
-        assertThat(auth.lastSignInBody.get()).contains("\"clientAddress\":\"127.0.0.1\"");
+        assertThat(auth.lastSignInBody.get()).contains("\"clientAddress\":\"127.0.0.1\"", "\"network\":\"This computer\"", "\"browser\":");
     }
 
     @Test
@@ -339,6 +339,10 @@ class GatewayTest {
         assertThat(accounts.lastPath.get()).isEqualTo("/api/children/5/accounts/6/transactions");
         browser.get("/api/exchange-rates");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/exchange-rates");
+        browser.get("/api/billers");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/billers");
+        browser.get("/api/bill-payments");
+        assertThat(accounts.lastPath.get()).isEqualTo("/api/bill-payments");
         browser.get("/api/dashboard");
         assertThat(accounts.lastPath.get()).isEqualTo("/api/dashboard");
         browser.get("/api/reports/interest-and-fees?year=2026");

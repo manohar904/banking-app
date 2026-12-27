@@ -5,6 +5,7 @@ import com.bank.account.Account;
 import com.bank.account.AccountRepository;
 import com.bank.account.CustomerServiceClient;
 import com.bank.account.CustomerTransfers;
+import com.bank.account.address.PaymentAddresses;
 import com.bank.account.request.MoneyRequestDtos.NewRequest;
 import com.bank.account.request.MoneyRequestDtos.NewSplit;
 import com.bank.account.request.MoneyRequestDtos.SplitResult;
@@ -23,7 +24,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,7 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Customers asking each other for money. The asker gives the other person's account number; the
+ * Customers asking each other for money. The asker gives the other person's account number or payment name; the
  * request goes to whoever owns it, who can pay it from any of their accounts, as an ordinary
  * transfer that counts towards their daily limit, or decline it. The asker can cancel it until then,
  * and an unanswered one expires after 30 days.
@@ -64,22 +64,24 @@ public class MoneyRequestService {
     private final CustomerTransfers transfers;
     private final CustomerServiceClient customerService;
     private final DomainEvents events;
+    private final PaymentAddresses addresses;
     private final Clock clock = Clock.systemUTC();
 
     MoneyRequestService(JdbcTemplate jdbc, AccountRepository accounts, CustomerTransfers transfers,
-            CustomerServiceClient customerService, DomainEvents events) {
+            CustomerServiceClient customerService, DomainEvents events, PaymentAddresses addresses) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.transfers = transfers;
         this.customerService = customerService;
         this.events = events;
+        this.addresses = addresses;
     }
 
     /** Customers only. */
     public RequestView create(Authentication caller, NewRequest request) {
         Long requester = Callers.customerIdOf(caller);
         Account to = ownAccount(requester, request.toAccountId());
-        Account asked = askable(requester, request.fromAccountNumber());
+        Asked asked = askable(requester, request.fromAccountNumber());
         requireRoomFor(requester, 1);
         Long id = insert(requester, to, asked, request.amount(), noteOf(request.note()), null);
         return sent(requester).stream().filter(view -> view.id().equals(id)).findFirst().orElseThrow();
@@ -93,10 +95,11 @@ public class MoneyRequestService {
     public SplitResult split(Authentication caller, NewSplit split) {
         Long requester = Callers.customerIdOf(caller);
         Account to = ownAccount(requester, split.toAccountId());
-        if (new HashSet<>(split.accountNumbers()).size() < split.accountNumbers().size()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An account number is there twice.");
+        List<Asked> asked = split.accountNumbers().stream().map(number -> askable(requester, number)).toList();
+        // After looking names up: a name and the account number it stands for are the same person.
+        if (asked.stream().map(person -> person.account().getId()).distinct().count() < asked.size()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Someone is there twice.");
         }
-        List<Account> asked = split.accountNumbers().stream().map(number -> askable(requester, number)).toList();
         List<BigDecimal> shares = shares(split.total(), asked.size(), split.includeMe());
         requireRoomFor(requester, asked.size());
         UUID splitId = UUID.randomUUID();
@@ -141,16 +144,28 @@ public class MoneyRequestService {
         return account;
     }
 
-    /** The account asked to pay: anyone's but the asker's own. */
-    private Account askable(Long requester, String accountNumber) {
+    /** Who is asked. address is the payment name they were asked by, or null. */
+    private record Asked(Account account, String address) {
+    }
+
+    /** The account asked to pay, by its number or a payment name: anyone's but the asker's own. */
+    private Asked askable(Long requester, String who) {
+        String address = null;
+        String accountNumber = who;
+        if (who.contains("@")) {
+            PaymentAddresses.Found found = addresses.lookUp(who);
+            address = found.address();
+            accountNumber = found.accountNumber();
+        }
+        String given = address == null ? accountNumber : address;
         Account asked = accounts.findByAccountNumber(accountNumber)
                 .orElseThrow(() -> new ResourceNotFoundException("No account has the number "
-                        + accountNumber + ". Check it and try again."));
+                        + given + ". Check it and try again."));
         if (asked.getCustomerId().equals(requester)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "That is one of your own accounts ("
-                    + accountNumber + "). Move money between your accounts with a transfer.");
+                    + given + "). Move money between your accounts with a transfer.");
         }
-        return asked;
+        return new Asked(asked, address);
     }
 
     private void requireRoomFor(Long requester, int more) {
@@ -169,14 +184,16 @@ public class MoneyRequestService {
         return note == null || note.isBlank() ? null : note.strip();
     }
 
-    private Long insert(Long requester, Account to, Account asked, BigDecimal amount, String note, UUID splitId) {
+    private Long insert(Long requester, Account to, Asked who, BigDecimal amount, String note, UUID splitId) {
         Instant now = clock.instant();
+        Account asked = who.account();
         Long id = jdbc.queryForObject("""
                 insert into money_requests (requester_customer_id, to_account_id, payer_customer_id,
-                    payer_account_number, amount, note, created_at, expires_at, split_id)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
+                    payer_account_number, amount, note, created_at, expires_at, split_id,
+                    payer_address)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning id
                 """, Long.class, requester, to.getId(), asked.getCustomerId(), asked.getAccountNumber(),
-                amount, note, Timestamp.from(now), Timestamp.from(now.plus(EXPIRES_AFTER)), splitId);
+                amount, note, Timestamp.from(now), Timestamp.from(now.plus(EXPIRES_AFTER)), splitId, who.address());
         // customerId is who is told: the person asked.
         events.record("MONEY_REQUESTED", auditId(id), Map.of("customerId", asked.getCustomerId(),
                 "requesterCustomerId", requester, "amount", amount));
@@ -288,14 +305,14 @@ public class MoneyRequestService {
     private List<RequestView> sent(Long requester) {
         return jdbc.query("""
                 select r.id, r.amount, r.note, %s, r.created_at, r.expires_at, r.answered_at,
-                       a.account_number, r.payer_account_number, r.split_id
+                       a.account_number, r.payer_account_number, r.split_id, r.payer_address
                 from money_requests r join accounts a on a.id = r.to_account_id
                 where r.requester_customer_id = ? and %s
                 order by (%s = 'REQUESTED') desc, r.id desc limit ?
                 """.formatted(STATUS, SHOWN, STATUS), (row, number) -> new RequestView(row.getLong(1),
                         row.getBigDecimal(2), row.getString(3), row.getString(4).strip(), instant(row, 5),
                         instant(row, 6), instant(row, 7), row.getString(8), row.getString(9), null,
-                        row.getObject(10, UUID.class)),
+                        row.getObject(10, UUID.class), row.getString(11)),
                 requester, SHOWN_AT_MOST);
     }
 
@@ -312,7 +329,7 @@ public class MoneyRequestService {
                             id -> customerService.nameOf(id).orElse(null));
                     return new RequestView(row.getLong(1), row.getBigDecimal(2), row.getString(3),
                             row.getString(4).strip(), instant(row, 5), instant(row, 6), instant(row, 7), null,
-                            null, name, null);
+                            null, name, null, null);
                 }, payer, SHOWN_AT_MOST);
     }
 

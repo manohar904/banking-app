@@ -76,6 +76,12 @@ public class Account {
     @Column(nullable = false, updatable = false, length = 3)
     private String currency;
 
+    /** When the account was marked dormant for not being used; null while it is in use. See DormantAccounts. */
+    private Instant dormantSince;
+
+    /** When staff last reactivated it. */
+    private Instant reactivatedAt;
+
     public Account(Long customerId, String accountNumber, AccountType type) {
         this(customerId, accountNumber, type, "INR");
     }
@@ -104,7 +110,20 @@ public class Account {
         return balance.subtract(setAside);
     }
 
+    /** Throws while the account is dormant: money can come in, but not go out. */
+    public void requireNotDormant() {
+        if (dormantSince != null) {
+            throw new AccountDormantException(accountNumber);
+        }
+    }
+
+    public void reactivate(Instant now) {
+        dormantSince = null;
+        reactivatedAt = now;
+    }
+
     public void withdraw(BigDecimal amount) {
+        requireNotDormant();
         BigDecimal validAmount = validated(amount);
         // compareTo, not equals: BigDecimal.equals treats 1.0 and 1.00 as different values.
         if (available().compareTo(validAmount) < 0) {

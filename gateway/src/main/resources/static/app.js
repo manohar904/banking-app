@@ -324,6 +324,7 @@ async function selectCustomer(id) {
     state.notes = isStaff() ? await fetchNotes(id) : null;
     state.family = await fetchFamily(id);
     state.paymentAddress = await api(isStaff() ? `/api/payment-address?customerId=${id}` : "/api/payment-address").catch(() => undefined);
+    state.bills = await fetchBills(id);
     state.childHistory = null;
     if (version !== selectionVersion) return;
     state.account = null;
@@ -357,7 +358,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits, recurringDeposits, sweep] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -372,6 +373,8 @@ async function selectAccount(id, transactionPage = 0) {
       state.accounts.find((known) => known.id === id)?.type === "SAVINGS"
         ? api(`/api/accounts/${id}/pots`).catch(() => undefined) : undefined,
       api(`/api/accounts/${id}/fixed-deposits`).catch(() => undefined),
+      api(`/api/accounts/${id}/recurring-deposits`).catch(() => undefined),
+      api(`/api/accounts/${id}/sweep`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -384,6 +387,8 @@ async function selectAccount(id, transactionPage = 0) {
     state.recurring = recurring; // the same
     state.pots = pots; // the same, and for accounts other than savings
     state.fixedDeposits = fixedDeposits; // undefined: could not be loaded
+    state.recurringDeposits = recurringDeposits; // the same
+    state.sweep = sweep; // null: off; undefined: could not be loaded
     state.holderNames = isStaff() ? await holderNames(account) : {};
     // Whose limit: the account's owner for staff, the signed-in customer (maybe a joint holder) otherwise.
     state.transferLimit = await api(isStaff() ? `/api/transfer-limit?customerId=${account.customerId}` : "/api/transfer-limit")
@@ -462,6 +467,8 @@ function welcomePanel() {
         el("strong", {}, "Disputes"), el("span", {}, "Decide on payments customers reported.")),
       el("button", { type: "button", class: "welcome-tile tile-rates", onclick: () => openExchangeRates() },
         el("strong", {}, "Exchange rates"), el("span", {}, "Set the rates for USD, EUR, GBP and AED.")),
+      el("button", { type: "button", class: "welcome-tile tile-rates", onclick: () => openBillers() },
+        el("strong", {}, "Billers"), el("span", {}, "Keep the list of companies customers can pay bills to.")),
       el("button", { type: "button", class: "welcome-tile tile-approvals", onclick: () => openApprovals() },
         el("strong", {}, "Approvals"), el("span", {}, "Approve or turn down big actions colleagues asked for.")),
       el("button", { type: "button", class: "welcome-tile tile-staff", onclick: () => openStaff() },
@@ -659,6 +666,7 @@ function customerPanel() {
     el("span", { class: "account-name" },
       el("span", { class: "account-icon", "aria-hidden": "true" }, account.type.charAt(0)),
       el("span", {}, accountName(account), isJoint(account) ? el("span", { class: "badge badge-off joint-badge" }, "Joint") : null,
+        account.dormantSince ? el("span", { class: "badge badge-danger joint-badge" }, "Dormant") : null,
         el("small", { class: "number muted" }, account.accountNumber))),
     el("span", { class: "money" }, inCurrency(account.balance, account)))));
 
@@ -689,6 +697,7 @@ function customerPanel() {
     ...cardsSection(),
     ...disputesSection(),
     ...moneyRequestsSection(),
+    ...billsSection(),
     ...scheduledSection(),
     ...payeesSection(),
     ...loansSection());
@@ -846,10 +855,15 @@ function entryLabel(entry) {
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
   if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
   if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "BILL_PAYMENT") return `Bill payment to ${entry.billerName}`;
+  if (entry.type === "SWEEP_OUT") return `Auto-sweep to ${otherAccountText(entry.counterpartyAccountNumber)}`;
+  if (entry.type === "SWEEP_IN") return `Auto-sweep from ${otherAccountText(entry.counterpartyAccountNumber)}`;
   if (entry.type === "OVERDRAFT_INTEREST") return "Overdraft interest";
   if (entry.type === "CASHBACK") return "Card cashback";
   if (entry.type === "FIXED_DEPOSIT_OUT") return "Fixed deposit opened";
   if (entry.type === "FIXED_DEPOSIT_IN") return "Fixed deposit paid out";
+  if (entry.type === "RECURRING_DEPOSIT_OUT") return "Recurring deposit payment";
+  if (entry.type === "RECURRING_DEPOSIT_IN") return "Recurring deposit paid out";
   if (entry.type === "REFUND") return "Refund of a disputed payment";
   return titleCase(entry.type);
 }
@@ -1046,6 +1060,31 @@ async function holderNames(account) {
 const isJoint = (account) => (account.jointHolderIds?.length ?? 0) > 0;
 
 /** Who holds the account: staff see and change it; a holder is told how a joint account works. */
+/** Says why money can't leave a dormant account; staff can reactivate it. */
+function dormantSection(account) {
+  if (!account.dormantSince) return null;
+  const since = dayFormat.format(new Date(account.dormantSince));
+  const button = isStaff() ? el("button", {
+    type: "button",
+    onclick: async () => {
+      button.disabled = true;
+      try {
+        await api(`/api/accounts/${account.id}/reactivate`, { method: "POST" });
+        toast("The account can be used again.");
+        await selectAccount(account.id);
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+      }
+    },
+  }, "Reactivate") : null;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Dormant account"), button),
+    el("p", { class: "muted" }, isStaff()
+      ? `Dormant since ${since}: not used for a long time. Money can come in, but not go out. Make sure it is the customer asking before you reactivate it.`
+      : `Dormant since ${since}, because it was not used for a long time. Your money is safe and can still come in, but none can go out. To use it again, write to us under Help.`));
+}
+
 function jointSection(account) {
   const holders = account.jointHolderIds ?? [];
   const ownedByOther = state.customer && account.customerId !== state.customer.id;
@@ -1306,6 +1345,80 @@ function confirmCloseDeposit(account, deposit) {
     }, "Close early");
 }
 
+/* ---------- Recurring deposits ---------- */
+
+/** The same amount saved from this account every month, and a button to start another. */
+function recurringDepositsSection(account, data) {
+  if (data === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const items = data.deposits.map((deposit) => {
+    const active = deposit.status === "ACTIVE";
+    const rate = `${moneyFormat.format(deposit.monthlyAmount)} a month for ${deposit.months} months at ${Number(deposit.annualRate).toFixed(2)}% a year`;
+    const missed = deposit.paymentsMissed > 0 ? ` ${deposit.paymentsMissed} missed.` : "";
+    const next = !deposit.nextPaymentOn ? "All payments made."
+      : deposit.paymentLate ? `The payment due on ${formatDay(deposit.nextPaymentOn)} is waiting for enough money.`
+        : `Next payment on ${formatDay(deposit.nextPaymentOn)}.`;
+    return el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", { class: "money" }, `${moneyFormat.format(deposit.saved)} saved`),
+        active
+          ? el("button", { type: "button", onclick: () => confirmCloseRecurringDeposit(account, deposit) }, "Close early")
+          : el("span", { class: "badge badge-off" }, deposit.status === "MATURED" ? "Paid out" : "Closed early")),
+      el("p", { class: "muted" }, active
+        ? `${rate}. ${deposit.paymentsMade} of ${deposit.months} payments made.${missed} ${next} Pays about ${moneyFormat.format(deposit.interest)} in interest on ${formatDay(deposit.maturesOn)}.`
+        : `${rate}.${missed} Paid out on ${formatDay(deposit.closedOn)} with ${moneyFormat.format(deposit.interest)} in interest.`));
+  });
+  const best = Math.max(...data.terms.map((term) => Number(term.annualRate)));
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Recurring deposits"),
+      el("button", { type: "button", onclick: () => openRecurringDepositDialog(account, data) }, "New recurring deposit")),
+    items.length
+      ? el("ul", { class: "pot-list" }, ...items)
+      : el("p", { class: "muted" }, `Save the same amount every month for 6, 12 or 24 months and earn up to ${best.toFixed(2)}% a year. It all comes back to this account with its interest.`));
+}
+
+let recurringDepositAccount = null;
+
+function openRecurringDepositDialog(account, data) {
+  recurringDepositAccount = account;
+  const form = $("recurring-deposit-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.months.replaceChildren(...data.terms.map((term) =>
+    el("option", { value: term.months }, `${term.months} months at ${Number(term.annualRate).toFixed(2)}% a year`)));
+  $("recurring-deposit-message").textContent = `Between ${moneyFormat.format(data.minAmount)} and ${moneyFormat.format(data.maxAmount)} a month. `
+    + `You can close it early, but then it earns ${Number(data.earlyAnnualRate).toFixed(2)}% a year for the days the money was held.`;
+  updateRecurringDepositPreview();
+  $("recurring-deposit-dialog").showModal();
+}
+
+/** Roughly what it will come to; the exact interest depends on the days in the months. */
+function updateRecurringDepositPreview() {
+  const form = $("recurring-deposit-form");
+  const amount = form.elements.monthlyAmount.value.trim().replace(/,/g, "");
+  const term = state.recurringDeposits?.terms.find((one) => String(one.months) === form.elements.months.value);
+  if (!term || !AMOUNT_PATTERN.test(amount) || !(Number(amount) > 0)) {
+    $("recurring-deposit-preview").textContent = "";
+    return;
+  }
+  const saved = Number(amount) * term.months;
+  // The first payment is held for all the months, the last for one.
+  const interest = (Number(amount) * Number(term.annualRate) * term.months * (term.months + 1)) / 2400;
+  $("recurring-deposit-preview").textContent = `Saves ${moneyFormat.format(saved)} and earns about ${moneyFormat.format(interest)} in interest.`;
+}
+
+function confirmCloseRecurringDeposit(account, deposit) {
+  openConfirm("Close this recurring deposit early?",
+    `${moneyFormat.format(deposit.saved)} comes back to the account now with ${moneyFormat.format(deposit.interestIfClosedNow)} in interest, and nothing more is saved. `
+      + `If you keep it going until ${formatDay(deposit.maturesOn)} it earns about ${moneyFormat.format(deposit.interest)}.`,
+    async () => {
+      await api(`/api/accounts/${account.id}/recurring-deposits/${deposit.id}/close`, { method: "POST" });
+      toast("Recurring deposit closed. The money is back in the account.");
+      await selectAccount(account.id);
+    }, "Close early");
+}
+
 let nicknameAccount = null;
 
 function openNicknameDialog(account) {
@@ -1469,6 +1582,63 @@ function confirmRemoveRoundUp(account) {
     async () => {
       await api(`/api/accounts/${account.id}/round-up`, { method: "DELETE" });
       toast("Round-ups turned off.");
+      await selectAccount(account.id);
+    }, "Turn off");
+}
+
+/* ---------- Auto-sweep ---------- */
+
+/** The savings accounts money can be swept to: rupee ones only. */
+function sweepTargets() {
+  return state.accounts.filter((other) => other.type === "SAVINGS" && (other.currency ?? "INR") === "INR");
+}
+
+/** What the account's auto-sweep has moved, or an offer to turn it on when there is a savings account. */
+function sweepSection(account, sweep) {
+  if (sweep === undefined) return null; // Could not be loaded; the rest of the page still works.
+  if (sweep === null) {
+    if (!sweepTargets().length || (account.currency ?? "INR") !== "INR") return null; // Nowhere for the money to go.
+    return el("div", { class: "goal goal-empty" },
+      el("p", { class: "muted" }, "Keep the amount you need in this account and move the rest to savings every day."),
+      el("button", { type: "button", onclick: () => openSweepDialog(account, null) }, "Turn on auto-sweep"));
+  }
+  const target = state.accounts.find((other) => other.id === sweep.savingsAccountId);
+  const targetText = target ? `${accountName(target)} ${target.accountNumber}` : sweep.savingsAccountNumber;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Auto-sweep"),
+      el("div", { class: "button-row" },
+        el("button", { type: "button", onclick: () => openSweepDialog(account, sweep) }, "Change"),
+        el("button", { type: "button", onclick: () => confirmRemoveSweep(account) }, "Turn off"))),
+    el("p", { class: "goal-amounts" },
+      el("span", { class: "money" }, moneyFormat.format(sweep.movedThisMonth)),
+      ` moved this month · ${moneyFormat.format(sweep.movedInTotal)} in total`),
+    el("p", { class: "muted" },
+      `Once a day, anything over ${moneyFormat.format(sweep.keepAmount)} moves to ${targetText}. Next on ${formatDay(sweep.nextOn)}.`));
+}
+
+let sweepAccount = null;
+
+function openSweepDialog(account, sweep) {
+  sweepAccount = account;
+  const form = $("sweep-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.savingsAccountId.replaceChildren(...sweepTargets()
+    .map((other) => el("option", { value: other.id, selected: other.id === sweep?.savingsAccountId ? "" : null },
+      `${accountName(other)} ${other.accountNumber}`)));
+  if (sweep) form.elements.keepAmount.value = Number(sweep.keepAmount).toFixed(2);
+  $("sweep-title").textContent = sweep ? "Change auto-sweep" : "Turn on auto-sweep";
+  $("sweep-dialog").showModal();
+}
+
+function confirmRemoveSweep(account) {
+  openConfirm("Turn off auto-sweep?",
+    "Money stays in this account from now on. What has been moved stays in your savings account.",
+    async () => {
+      await api(`/api/accounts/${account.id}/sweep`, { method: "DELETE" });
+      toast("Auto-sweep turned off.");
       await selectAccount(account.id);
     }, "Turn off");
 }
@@ -1687,7 +1857,7 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN", "REFUND"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN", "RECURRING_DEPOSIT_IN", "SWEEP_IN", "REFUND"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
@@ -1726,12 +1896,14 @@ function accountPanel() {
         ? el("p", { class: "balance-label" },
           `${moneyFormat.format(account.available)} available, with a ${moneyFormat.format(account.overdraftLimit)} overdraft`)
         : null),
+    dormantSection(account),
     account.type === "CHECKING" ? overdraftSection(account) : null,
     account.type === "SAVINGS" ? el("p", { class: "muted" }, savingsInterestText(account)) : null,
     jointSection(account),
     account.type === "SAVINGS" ? savingsGoalSection(account, state.goal) : null,
     account.type === "SAVINGS" ? potsSection(account, state.pots) : null,
     fixedDepositsSection(account, state.fixedDeposits),
+    recurringDepositsSection(account, state.recurringDeposits),
     isStaff()
       ? el("form", {
           class: "money-form",
@@ -1753,6 +1925,7 @@ function accountPanel() {
     budgetSection(account, state.budgets),
     spendingAlertSection(account, state.spendingAlert),
     account.type === "CHECKING" ? roundUpSection(account, state.roundUp) : null,
+    account.type === "CHECKING" ? sweepSection(account, state.sweep) : null,
     recurringSection(account, state.recurring),
     accountStatementForm(account),
     el("h3", { class: "spaced-top" }, "Transactions"),
@@ -1781,13 +1954,16 @@ const SEARCH_KINDS = [
   ["TRANSFER_IN", "Transfers received", [["type", "TRANSFER_IN"]]],
   ["DEPOSIT", "Deposits", [["type", "DEPOSIT"]]],
   ["WITHDRAWAL", "Withdrawals", [["type", "WITHDRAWAL"]]],
+  ["BILL_PAYMENT", "Bill payments", [["type", "BILL_PAYMENT"]]],
   ["CARD_PAYMENT", "Credit card payments", [["type", "CARD_PAYMENT"]]],
   ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
   ["CASHBACK", "Card cashback", [["type", "CASHBACK"]]],
   ["FIXED_DEPOSIT", "Fixed deposits", [["type", "FIXED_DEPOSIT_OUT"], ["type", "FIXED_DEPOSIT_IN"]]],
+  ["RECURRING_DEPOSIT", "Recurring deposits", [["type", "RECURRING_DEPOSIT_OUT"], ["type", "RECURRING_DEPOSIT_IN"]]],
   ["REFUND", "Refunds", [["type", "REFUND"]]],
   ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
+  ["SWEEP", "Auto-sweep", [["type", "SWEEP_OUT"], ["type", "SWEEP_IN"]]],
 ];
 
 /**
@@ -3024,6 +3200,7 @@ function dashboardPanel() {
     statTile("In checking accounts", moneyFormat.format(figures.heldInChecking)),
     statTile("In savings accounts", moneyFormat.format(figures.heldInSavings), `${moneyFormat.format(figures.setAsideInPots)} of it in pots`),
     statTile("Locked in fixed deposits", moneyFormat.format(figures.heldInFixedDeposits ?? 0), "not counted in the accounts"),
+    statTile("Saved in recurring deposits", moneyFormat.format(figures.heldInRecurringDeposits ?? 0), "not counted in the accounts"),
     statTile("Lent in loans", moneyFormat.format(figures.loansOutstanding), `${count(figures.activeLoans)} active loans still to repay`),
     statTile("Owed on cards", moneyFormat.format(figures.owedOnCards), `${count(figures.activeCards)} open cards`),
   ];
@@ -3628,7 +3805,8 @@ function moneyRequestsSection() {
           el("button", { type: "button", onclick: () => confirmDeclineRequest(request) }, "Decline"))
       : null)));
   const sentRows = sent.map((request) => el("tr", {},
-    el("td", {}, payeeNameOf(request.askedAccountNumber)
+    el("td", {}, request.askedAddress ? el("span", {}, request.askedAddress)
+      : payeeNameOf(request.askedAccountNumber)
         ? el("span", {}, `${payeeNameOf(request.askedAccountNumber)} `, el("small", { class: "number muted" }, request.askedAccountNumber))
         : el("span", {}, "Account ", el("span", { class: "number" }, request.askedAccountNumber)),
       el("small", { class: "muted block" },
@@ -3694,8 +3872,8 @@ function addSplitPerson() {
   if (list.children.length >= MAX_SPLIT_PEOPLE) return;
   const index = list.children.length + 1;
   const input = el("input", {
-    name: "person", inputmode: "numeric", autocomplete: "off", maxlength: "12", placeholder: "12 digits",
-    list: "split-payees", "aria-label": `Person ${index}'s account number`,
+    name: "person", autocomplete: "off", autocapitalize: "none", maxlength: "25", placeholder: "12 digits or name@bank",
+    list: "split-payees", "aria-label": `Person ${index}'s account number or payment name`,
   });
   input.addEventListener("input", updateSplitPreview);
   const remove = el("button", { type: "button", "aria-label": `Remove person ${index}`, onclick: () => {
@@ -3721,7 +3899,7 @@ function updateSplitPreview() {
   const people = others + (includeMe ? 1 : 0);
   const preview = $("split-preview");
   if (!Number.isFinite(cents) || cents <= 0 || others === 0) {
-    preview.textContent = "Enter the total and at least one account number to see each share.";
+    preview.textContent = "Enter the total and at least one person to see each share.";
     return;
   }
   const base = Math.floor(cents / people);
@@ -4627,7 +4805,29 @@ $("home").onclick = async (event) => {
 
 async function openDevicesDialog() {
   showFormError($("devices-dialog").querySelector("form"), null);
+  $("sign-ins").open = false;
+  await renderSignIns();
   if (await renderDevices()) $("devices-dialog").showModal();
+}
+
+const SIGN_IN_OUTCOMES = {
+  SIGNED_IN: ["badge-money", "Signed in"],
+  WRONG_PASSWORD: ["badge-danger", "Wrong password"],
+  WRONG_CODE: ["badge-danger", "Wrong code"],
+};
+
+/** This person's own sign-ins and failed tries, newest first. The device list still works without them. */
+async function renderSignIns() {
+  const entries = await api("/api/auth/sign-ins").catch(() => null);
+  $("sign-ins").hidden = entries === null;
+  $("sign-ins-list").replaceChildren(...(entries?.length ? entries.map((entry) => {
+    const [style, label] = SIGN_IN_OUTCOMES[entry.outcome] ?? ["badge-off", entry.outcome];
+    return el("li", {},
+      el("div", {},
+        el("strong", {}, entry.browser),
+        el("p", { class: "muted" }, `${entry.network} · ${dateFormat.format(new Date(entry.at))}`)),
+      el("span", { class: `badge ${style}` }, label));
+  }) : [el("li", { class: "muted" }, "Nothing yet. Sign-ins from now on show here.")]));
 }
 
 /** Loads and shows the list. False if it could not be loaded. */
@@ -4867,7 +5067,7 @@ $("request-form").onsubmit = (event) => {
       // The amount is sent as a string, so no cents are lost on the way.
       body: {
         toAccountId: Number(form.elements.toAccountId.value),
-        fromAccountNumber: form.elements.fromAccountNumber.value.trim(),
+        fromAccountNumber: form.elements.fromAccountNumber.value.trim().replace(/[\s-]/g, ""),
         amount: form.elements.amount.value.trim(),
         note: form.elements.note.value.trim() || null,
       },
@@ -4917,6 +5117,21 @@ $("payee-form").onsubmit = (event) => {
     });
     toast("Payee saved.");
     await refreshPayees();
+  });
+};
+
+$("sweep-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = sweepAccount;
+  submitDialog($("sweep-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/sweep`, {
+      method: "PUT",
+      // As a string, so no cents are lost on the way.
+      body: { savingsAccountId: Number(form.elements.savingsAccountId.value), keepAmount: form.elements.keepAmount.value.trim().replace(/,/g, "") },
+    });
+    toast("Auto-sweep saved. It first runs tomorrow.");
+    await selectAccount(account.id);
   });
 };
 
@@ -5003,6 +5218,23 @@ $("deposit-form").onsubmit = (event) => {
       body: { amount: form.elements.amount.value.trim().replace(/,/g, ""), months: Number(form.elements.months.value) },
     });
     toast("Fixed deposit opened.");
+    await selectAccount(account.id);
+  });
+};
+
+$("recurring-deposit-form").oninput = updateRecurringDepositPreview;
+
+$("recurring-deposit-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = recurringDepositAccount;
+  submitDialog($("recurring-deposit-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/recurring-deposits`, {
+      method: "POST",
+      // As a string, so no cents are lost on the way.
+      body: { monthlyAmount: form.elements.monthlyAmount.value.trim().replace(/,/g, ""), months: Number(form.elements.months.value) },
+    });
+    toast("Recurring deposit opened. The first payment has been taken.");
     await selectAccount(account.id);
   });
 };
@@ -5825,4 +6057,180 @@ function interestCertificateRow(customer) {
   return el("p", { class: "notify-row" },
     el("span", {}, el("strong", {}, "Interest certificate"), isStaff() ? " for a tax return, financial year " : " for your tax return, financial year "),
     el("span", { class: "button-row" }, year, button));
+}
+
+/* ---------- Bill payments ---------- */
+
+const BILLER_CATEGORIES = [["ELECTRICITY", "Electricity"], ["GAS", "Gas"], ["WATER", "Water"], ["PHONE", "Phone"],
+  ["INTERNET", "Internet"], ["INSURANCE", "Insurance"], ["SCHOOL", "School"], ["OTHER", "Other"]];
+const billerCategory = (value) => BILLER_CATEGORIES.find(([key]) => key === value)?.[1] ?? "Other";
+
+/** { billers, payments } for a customer's page, or undefined when they can't be loaded. */
+async function fetchBills(customerId) {
+  try {
+    const [billers, payments] = await Promise.all([api("/api/billers"), api(`/api/bill-payments?customerId=${customerId}`)]);
+    return { billers, payments };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The accounts bills can be paid from: rupee ones. */
+const billAccounts = () => state.accounts.filter((account) => (account.currency ?? "INR") === "INR");
+
+/** The last bills paid, and for customers a way to pay one or pay the same one again. */
+function billsSection() {
+  const bills = state.bills;
+  if (bills === undefined) return [];
+  const active = bills.billers.filter((biller) => biller.active);
+  if (!active.length && !bills.payments.length) return []; // Staff haven't added any billers.
+  const canPay = !isStaff() && active.length > 0 && billAccounts().length > 0;
+  const rows = bills.payments.map((payment) => el("tr", {},
+    el("td", {}, el("span", {}, payment.biller), el("small", { class: "muted block" }, payment.reference)),
+    el("td", { class: "right number" }, moneyFormat.format(payment.amount)),
+    el("td", {}, dateFormat.format(new Date(payment.paidAt)), el("small", { class: "muted block" }, `from ${payment.accountNumber}`)),
+    el("td", { class: "right" }, canPay && payment.billerActive
+      ? el("button", { type: "button", "aria-label": `Pay ${payment.biller} again`, onclick: () => openPayBill(payment) }, "Pay again") : null)));
+  return [
+    el("div", { class: "panel-head spaced-top" },
+      el("h3", {}, "Bills"),
+      canPay ? el("button", { type: "button", onclick: () => openPayBill() }, "Pay a bill") : null),
+    rows.length
+      ? el("div", { class: "table-wrap" }, el("table", {},
+          el("thead", {}, el("tr", {},
+            el("th", { scope: "col" }, "Paid to"),
+            el("th", { scope: "col", class: "right" }, "Amount"),
+            el("th", { scope: "col" }, "When"),
+            el("th", { scope: "col", class: "right" }, ""))),
+          el("tbody", {}, ...rows)))
+      : el("p", { class: "empty" }, isStaff() ? "No bills paid." : "No bills paid yet. Pay electricity, phone and other bills straight from your account."),
+  ];
+}
+
+/** again: a past payment to fill the form from; the amount is left to type, since bills differ. */
+function openPayBill(again = null) {
+  const biller = el("select", { name: "billerId" }, ...BILLER_CATEGORIES.flatMap(([category, label]) => {
+    const billers = state.bills.billers.filter((one) => one.active && one.category === category);
+    return billers.length ? [el("optgroup", { label }, ...billers.map((one) => el("option", { value: one.id }, one.name)))] : [];
+  }));
+  const referenceLabel = el("span", {});
+  const reference = el("input", { name: "reference", autocomplete: "off", maxlength: "30", required: "" });
+  const showLabel = () => {
+    referenceLabel.textContent = state.bills.billers.find((one) => String(one.id) === biller.value)?.referenceLabel ?? "Reference";
+  };
+  biller.onchange = showLabel;
+  if (again) {
+    biller.value = String(again.billerId);
+    reference.value = again.reference;
+  }
+  showLabel();
+  const account = el("select", { name: "accountId" }, ...billAccounts().map((one) =>
+    el("option", { value: one.id, selected: one.id === again?.accountId ? "" : null },
+      `${accountName(one)} ${one.accountNumber} (${moneyFormat.format(one.available ?? one.balance)})`)));
+  openFormDialog("Pay a bill", "The money leaves your account straight away and counts towards your daily transfer limit. Check the number on your bill first.", [
+    el("label", {}, "Who to pay", biller, fieldError("billerId")),
+    el("label", {}, referenceLabel, reference, fieldError("reference")),
+    el("label", {}, "Amount", el("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", required: "" }), fieldError("amount")),
+    el("label", {}, "Pay from", account, fieldError("accountId")),
+  ], "Pay", async (form) => {
+    const paid = await api("/api/bill-payments", {
+      method: "POST",
+      body: {
+        accountId: Number(form.elements.accountId.value),
+        billerId: Number(form.elements.billerId.value),
+        reference: form.elements.reference.value.trim(),
+        // As a string, so no cents are lost on the way.
+        amount: form.elements.amount.value.trim().replace(/,/g, ""),
+      },
+    });
+    toast(`Paid ${moneyFormat.format(paid.amount)} to ${paid.biller}.`);
+    await selectCustomer(state.customer.id);
+  });
+}
+
+const fieldError = (name) => el("span", { class: "field-error", "data-error-for": name });
+
+/** A dialog with one form, made when it is needed and thrown away when it closes. action gets the form. */
+function openFormDialog(title, message, fields, submitLabel, action) {
+  const dialog = el("dialog", {});
+  const form = el("form", { method: "dialog", novalidate: "" },
+    el("h2", {}, title),
+    message ? el("p", { class: "muted" }, message) : null,
+    el("p", { class: "form-error", "data-form-error": "", hidden: "" }),
+    ...fields,
+    el("div", { class: "actions" },
+      el("button", { type: "button", onclick: () => dialog.close() }, "Cancel"),
+      el("button", { type: "submit", class: "primary" }, submitLabel)));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    submitDialog(dialog, form, () => action(form));
+  };
+  dialog.append(form);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+/** Staff: the billers customers can pay. Turned off rather than deleted, since past payments keep them. */
+async function openBillers() {
+  let billers;
+  try {
+    billers = await api("/api/billers");
+  } catch (error) {
+    toast(error.message, "error");
+    return;
+  }
+  const dialog = el("dialog", { class: "rates-dialog" });
+  const edit = (biller) => {
+    dialog.close();
+    openBillerForm(biller);
+  };
+  const toggle = async (biller) => {
+    try {
+      await api(`/api/billers/${biller.id}`, { method: "PUT", body: { ...biller, active: !biller.active } });
+      toast(biller.active ? `${biller.name} can't be paid any more.` : `${biller.name} can be paid again.`);
+      dialog.close();
+      openBillers();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+  dialog.append(
+    el("h2", {}, "Billers"),
+    el("p", { class: "muted" }, "The companies customers can pay from their account. Turning one off stops new payments; past ones stay."),
+    billers.length ? el("ul", { class: "pot-list" }, ...billers.map((biller) => el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", {}, biller.name),
+        el("div", { class: "button-row" },
+          el("button", { type: "button", onclick: () => edit(biller) }, "Change"),
+          el("button", { type: "button", onclick: () => toggle(biller) }, biller.active ? "Turn off" : "Turn on"))),
+      el("p", { class: "muted" }, `${billerCategory(biller.category)} · ${biller.referenceLabel}${biller.active ? "" : " · off"}`))))
+      : el("p", { class: "empty" }, "No billers yet. Customers see Bills once there is one."),
+    el("div", { class: "actions" },
+      el("button", { type: "button", onclick: () => dialog.close() }, "Close"),
+      el("button", { type: "button", class: "primary", onclick: () => edit(null) }, "Add a biller")));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function openBillerForm(biller) {
+  openFormDialog(biller ? `Change ${biller.name}` : "Add a biller", null, [
+    el("label", {}, "Name", el("input", { name: "name", maxlength: "60", autocomplete: "off", required: "", value: biller?.name ?? "" }), fieldError("name")),
+    el("label", {}, "Kind", el("select", { name: "category" }, ...BILLER_CATEGORIES.map(([value, label]) =>
+      el("option", { value, selected: biller?.category === value ? "" : null }, label))), fieldError("category")),
+    el("label", {}, "What its bills call the customer's number", el("input", { name: "referenceLabel", maxlength: "40", autocomplete: "off", required: "", value: biller?.referenceLabel ?? "Consumer number" }), fieldError("referenceLabel")),
+  ], "Save", async (form) => {
+    await api(biller ? `/api/billers/${biller.id}` : "/api/billers", {
+      method: biller ? "PUT" : "POST",
+      body: {
+        name: form.elements.name.value.trim(),
+        category: form.elements.category.value,
+        referenceLabel: form.elements.referenceLabel.value.trim(),
+        active: biller?.active ?? true,
+      },
+    });
+    toast("Biller saved.");
+    openBillers();
+  });
 }

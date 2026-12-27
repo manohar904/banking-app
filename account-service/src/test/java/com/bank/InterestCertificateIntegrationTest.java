@@ -44,6 +44,7 @@ class InterestCertificateIntegrationTest extends BankApiTest {
         interest(savings, "3.00", at(YEAR + 1, 3, 31));  // last day
         interest(savings, "9.99", at(YEAR + 1, 4, 1));   // the year after
         interest(dollars, "1.00", at(YEAR, 9, 1));       // 80.00 in rupees
+        interest(checking, "120.50", at(YEAR + 1, 1, 15)); // of the fixed deposit below
         jdbc.update("""
                 insert into fixed_deposits (account_id, principal, term_months, annual_rate, early_annual_rate, opened_on,
                     matures_on, status, interest_paid, closed_on, created_at)
@@ -68,6 +69,29 @@ class InterestCertificateIntegrationTest extends BankApiTest {
                 .contains(squashed(numberOf(dollars) + " (savings) 1.00 USD 0.00 USD 1.00 USD"))
                 .contains(squashed("Total interest earned 205.75 INR"))
                 .contains(squashed("Tax deducted at source None"));
+    }
+
+    /** Paying out a deposit writes its interest to the account as an INTEREST entry too; it must count once. */
+    @Test
+    void interestOfADepositPaidOutByTheBankIsCountedOnce() throws Exception {
+        long customer = newCustomerId();
+        long savings = createAccount(customer, "SAVINGS");
+        deposit(savings, "1000.00");
+        mockMvc.perform(asCustomer(customer, post("/api/accounts/{id}/fixed-deposits", savings))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"amount\": \"1000.00\", \"months\": 12}"))
+                .andExpect(status().isOk());
+        long id = jdbc.queryForObject("select id from fixed_deposits where account_id = ?", Long.class, savings);
+        jdbc.update("update fixed_deposits set opened_on = opened_on - 73, matures_on = matures_on - 73 where id = ?", id);
+        mockMvc.perform(asCustomer(customer, post("/api/accounts/{id}/fixed-deposits/{deposit}/close", savings, id)))
+                .andExpect(status().isOk()); // 1000 x 1% x 73/365 = 2.00
+        interest(savings, "5.00", Timestamp.from(java.time.Instant.now())); // ordinary savings interest
+
+        byte[] pdf = mockMvc.perform(asCustomer(customer, get("/api/accounts/interest-certificate")
+                        .param("year", String.valueOf(YEAR + 1))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+
+        assertThat(pdfText(pdf)).contains(squashed(numberOf(savings) + " (savings) 5.00 2.00 7.00"))
+                .contains(squashed("Total interest earned 7.00 INR"));
     }
 
     @Test

@@ -1070,6 +1070,67 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void recurringDepositsAreExplainedFromStartToEnd() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String start = "\",\"data\":{\"customerId\":" + customer + ",\"accountEnding\":\"2277\",";
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"RECURRING_DEPOSIT_OPENED"
+                + start + "\"amount\":500.00,\"balanceAfter\":50.00,\"months\":12,\"maturesOn\":\"2027-12-27\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"RECURRING_DEPOSIT_NOT_TAKEN"
+                + start + "\"amount\":500.00,\"missed\":false,\"lastTry\":\"2027-01-30\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"RECURRING_DEPOSIT_PAID_OUT"
+                + start + "\"amount\":1510.00,\"principal\":1500.00,\"interest\":10.00,\"early\":false,"
+                + "\"balanceAfter\":1560.00}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).hasSize(3)
+                .anySatisfy(message -> assertThat(message.getText())
+                        .contains("The same is saved every month for 12 months").contains("on 2027-12-27"))
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject()).isEqualTo(
+                            "Recurring deposit payment of 500.00 could not be taken from your account ending 2277");
+                    assertThat(message.getText()).contains("until the end of 2027-01-30");
+                })
+                .anySatisfy(message -> assertThat(message.getText())
+                        .contains("You put in 1,500.00 and earned 10.00 in interest."));
+    }
+
+    @Test
+    void aBillPaymentAndASweepSayWhereTheMoneyWent() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String data = "\",\"data\":{\"customerId\":" + customer + ",\"accountEnding\":\"2277\",\"amount\":75.50,"
+                + "\"balanceAfter\":20.00";
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"BILL_PAID" + data
+                + ",\"biller\":\"City Power\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"AUTO_SWEEP_MOVED" + data + "}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).hasSize(2)
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject()).isEqualTo("Bill payment of 75.50 from your account ending 2277");
+                    assertThat(message.getText()).contains("Paid to: City Power").contains("New balance: 20.00");
+                })
+                .anySatisfy(message -> assertThat(message.getSubject())
+                        .isEqualTo("Auto-sweep moved 75.50 to savings from your account ending 2277"));
+    }
+
+    @Test
+    void aDormantAccountIsToldEvenWithTransactionEmailsOff() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        jdbc.update("update customers set transaction_emails_enabled = false where id = ?", customer);
+        String data = "\",\"data\":{\"customerId\":" + customer + ",\"accountEnding\":\"2277\",\"months\":24}}";
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"ACCOUNT_DORMANT" + data);
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"ACCOUNT_REACTIVATED" + data);
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
+                "Your account ending 2277 is now dormant", "Your account ending 2277 can be used again");
+    }
+
+    @Test
     void aReportedPaymentIsConfirmedAndItsOutcomeTold() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

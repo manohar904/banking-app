@@ -99,6 +99,7 @@ public class LoanService {
         Account account = accounts.findById(accountId)
                 .filter(found -> found.getCustomerId().equals(customerId))
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + accountId + " not found."));
+        account.requireNotDormant(); // its repayments could not be taken
         ExchangeRates.requireHome(account.getCurrency(), "a loan");
         requireWithinTerms(amount, months);
         childLinks.refuseIfChild(customerId, "a loan");

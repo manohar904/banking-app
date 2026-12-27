@@ -83,6 +83,9 @@ final class TransactionMessages {
     /** Published by account-service when cards are frozen or unfrozen. Not about money, like NEW_DEVICE. */
     static final Set<String> CARD_SECURITY = Set.of("CARD_FROZEN", "CARD_UNFROZEN", "ALL_CARDS_FROZEN", "CARD_REPLACED");
 
+    /** Published by account-service when an unused account can't be paid from any more, or can again. Always sent. */
+    static final Set<String> DORMANCY = Set.of("ACCOUNT_DORMANT", "ACCOUNT_REACTIVATED");
+
     /** Exact decimals: as a double, a large amount would show the wrong cents. */
     private static final JsonMapper JSON =
             JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
@@ -108,6 +111,9 @@ final class TransactionMessages {
         }
         if (CARD_SECURITY.contains(type)) {
             return cardSecurity(event, type, data);
+        }
+        if (DORMANCY.contains(type)) {
+            return dormancy(event, type, data);
         }
         if (type.equals(PAYMENT_FLAGGED)) {
             return paymentFlagged(event, data);
@@ -402,6 +408,21 @@ final class TransactionMessages {
         };
     }
 
+    /** An account not used for a long time was locked, or unlocked again. */
+    private static Message dormancy(JsonNode event, String type, JsonNode data) {
+        if (!data.has("customerId")) {
+            return null;
+        }
+        String account = "Your account ending " + data.path("accountEnding").asString("");
+        boolean dormant = type.equals("ACCOUNT_DORMANT");
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(),
+                account + (dormant ? " is now dormant" : " can be used again"),
+                dormant ? "It was not used for " + data.path("months").asInt() + " months. Your money is safe and can still"
+                        + " come in, but none can go out until the bank reactivates the account.\n"
+                        + "To use it again, write to us under Help in the app.\n"
+                        : "The bank reactivated it, so money can be taken out again.\n");
+    }
+
     /** A purchase the card's controls stopped, and why. */
     private static Message cardBlocked(JsonNode event, JsonNode data) {
         if (!data.has("customerId") || !data.path("amount").isNumber()) {
@@ -453,6 +474,13 @@ final class TransactionMessages {
             case "CASHBACK_PAID" -> "Card cashback of %s paid into your account ending %s";
             case "FIXED_DEPOSIT_OPENED" -> "Fixed deposit of %s opened from your account ending %s";
             case "FIXED_DEPOSIT_PAID_OUT" -> "Fixed deposit paid out: %s into your account ending %s";
+            case "RECURRING_DEPOSIT_OPENED" -> "Recurring deposit opened: %s saved from your account ending %s";
+            case "RECURRING_DEPOSIT_PAYMENT" -> "Recurring deposit payment of %s from your account ending %s";
+            case "RECURRING_DEPOSIT_NOT_TAKEN" ->
+                    "Recurring deposit payment of %s could not be taken from your account ending %s";
+            case "RECURRING_DEPOSIT_PAID_OUT" -> "Recurring deposit paid out: %s into your account ending %s";
+            case "AUTO_SWEEP_MOVED" -> "Auto-sweep moved %s to savings from your account ending %s";
+            case "BILL_PAID" -> "Bill payment of %s from your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";
@@ -499,13 +527,28 @@ final class TransactionMessages {
                     + " you asked to be told about. Payments still go through as normal.\n"
                     + "You can change or remove this alert on the account's page.\n";
         }
+        if (data.has("lastTry")) {
+            return data.path("missed").asBoolean(false)
+                    ? "There was not enough money, so this month was missed. The deposit carries on next month.\n"
+                    : "There was not enough money in the account. We try again every hour until the end of "
+                            + data.path("lastTry").asString() + "; after that this month is missed and the deposit"
+                            + " carries on next month.\n";
+        }
         if (data.path("creditLimit").isNumber()) {
             return "The card's limit is " + money(data.path("creditLimit"))
                     + ". Purchases that would go over it are refused.\n";
         }
         if (data.path("balanceAfter").isNumber()) {
+            if (data.has("biller")) {
+                return "Paid to: " + data.path("biller").asString() + "\n"
+                        + "New balance: " + money(data.path("balanceAfter")) + "\n";
+            }
             String fixedDeposit = "";
-            if (data.has("maturesOn")) {
+            if (data.has("maturesOn") && data.path("months").isNumber()) {
+                fixedDeposit = "The same is saved every month for " + data.path("months").asInt()
+                        + " months, and all of it is paid back with its interest on "
+                        + data.path("maturesOn").asString() + ".\n";
+            } else if (data.has("maturesOn")) {
                 fixedDeposit = "It is paid back with its interest on " + data.path("maturesOn").asString() + ".\n";
             } else if (data.path("principal").isNumber() && data.path("interest").isNumber()) {
                 fixedDeposit = "You put in " + money(data.path("principal")) + " and earned "

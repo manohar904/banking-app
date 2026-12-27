@@ -135,6 +135,33 @@ bank:
     # Pays out the ones that have matured. Checked every hour, at 35 minutes past.
     enabled: true
     cron: "0 35 * * * *"
+  recurring-deposits:
+    rates:
+      # Percent a year for each length. A deposit keeps the rates it was opened with.
+      months-6: ${RECURRING_DEPOSIT_RATE_6_MONTHS:4.50}
+      months-12: ${RECURRING_DEPOSIT_RATE_12_MONTHS:5.00}
+      months-24: ${RECURRING_DEPOSIT_RATE_24_MONTHS:5.50}
+      # For the days each payment was held when one is closed early. Never more than the deposit's own rate.
+      early: ${RECURRING_DEPOSIT_EARLY_RATE:1.00}
+    # What can be saved each month.
+    min-amount: 100.00
+    max-amount: 25000.00
+    # A payment the account has too little money for is tried every hour for this many days, then that month is
+    # missed.
+    give-up-after-days: 3
+    # Takes the payments that are due and pays out the ones that have matured. Every hour, at 30 minutes past.
+    enabled: true
+    cron: "0 30 * * * *"
+  auto-sweep:
+    # Once a day, moves what a checking account holds over the amount its customer keeps in it to savings.
+    # Checked every hour, at 10 minutes past, so usually done just after midnight.
+    enabled: true
+    cron: "0 10 * * * *"
+  dormant-accounts:
+    # Accounts not used for this many months are marked dormant: nothing can be taken out until staff reactivate them.
+    after-months: ${DORMANT_AFTER_MONTHS:24}
+    enabled: true
+    cron: "0 20 2 * * *"
   approvals:
     # Second approval: these staff actions wait until a second member of staff approves them (Approvals).
     enabled: ${APPROVALS_ENABLED:true}

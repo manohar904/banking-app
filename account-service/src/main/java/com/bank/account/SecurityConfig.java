@@ -23,6 +23,9 @@ class SecurityConfig {
                 // A customer sets up round-ups on their own accounts; @PreAuthorize keeps them to their own.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/round-up").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/round-up").hasAnyRole(ServiceSecurity.PEOPLE)
+                // Likewise auto-sweep.
+                .requestMatchers(HttpMethod.PUT, "/api/accounts/*/sweep").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/sweep").hasAnyRole(ServiceSecurity.PEOPLE)
                 // A customer names their own accounts; @PreAuthorize keeps them to their own.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/nickname").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/nickname").hasAnyRole(ServiceSecurity.PEOPLE)
@@ -38,9 +41,11 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/accounts/*/pots", "/api/accounts/*/pots/*/add",
                         "/api/accounts/*/pots/*/take").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/pots/*").hasAnyRole(ServiceSecurity.PEOPLE)
-                // A customer opens and closes fixed deposits from their own accounts; likewise.
+                // A customer opens and closes fixed and recurring deposits from their own accounts; likewise.
                 .requestMatchers(HttpMethod.POST, "/api/accounts/*/fixed-deposits",
                         "/api/accounts/*/fixed-deposits/*/close").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.POST, "/api/accounts/*/recurring-deposits",
+                        "/api/accounts/*/recurring-deposits/*/close").hasAnyRole(ServiceSecurity.PEOPLE)
                 // A customer sets their own savings goals; @PreAuthorize keeps them to their own accounts.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)
@@ -85,6 +90,10 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/disputes").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.POST, "/api/disputes").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/disputes/*/resolve").hasRole("STAFF")
+                // Bills: staff keep the billers; customers pay them; both see billers and past payments.
+                .requestMatchers(HttpMethod.GET, "/api/billers", "/api/bill-payments").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers("/api/billers", "/api/billers/*").hasRole("STAFF")
+                .requestMatchers(HttpMethod.POST, "/api/bill-payments").hasRole("CUSTOMER")
                 // Payees: customers and staff both save, list and remove them. PayeeService checks
                 // that a customer only touches their own.
                 .requestMatchers(HttpMethod.GET, "/api/payees").hasAnyRole(ServiceSecurity.PEOPLE)

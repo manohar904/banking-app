@@ -16,10 +16,14 @@ public final class MoneyRequestDtos {
     private MoneyRequestDtos() {
     }
 
+    /** Who to ask: a 12-digit account number, or a payment name such as ramu@bank in any case. */
+    private static final String WHO = "[0-9]{12}|[A-Za-z][A-Za-z0-9.]{2,19}@[Bb][Aa][Nn][Kk]";
+    private static final String WHO_MESSAGE = "must be a 12-digit account number or a payment name like ramu@bank";
+
     /** Asks the owner of fromAccountNumber for amount, to be paid into the asker's toAccountId. */
     public record NewRequest(
             @NotNull Long toAccountId,
-            @NotNull @Pattern(regexp = "[0-9]{12}", message = "must be a 12-digit account number")
+            @NotNull @Pattern(regexp = WHO, message = WHO_MESSAGE)
             String fromAccountNumber,
             @NotNull @DecimalMin("0.01") @Digits(integer = 17, fraction = 2) BigDecimal amount,
             @Size(max = 100) String note) {
@@ -29,7 +33,7 @@ public final class MoneyRequestDtos {
     }
 
     /**
-     * Splits total equally between the people whose account numbers are given and, with includeMe, the
+     * Splits total equally between the people whose account numbers or payment names are given and, with includeMe, the
      * asker too, and asks each of them for their share, to be paid into the asker's toAccountId.
      */
     public record NewSplit(
@@ -37,7 +41,7 @@ public final class MoneyRequestDtos {
             @NotNull @DecimalMin("0.01") @Digits(integer = 17, fraction = 2) BigDecimal total,
             boolean includeMe,
             @NotNull @Size(min = 1, max = MAX_SPLIT_PEOPLE, message = "name between 1 and " + MAX_SPLIT_PEOPLE + " people")
-            List<@NotNull @Pattern(regexp = "[0-9]{12}", message = "must be a 12-digit account number") String> accountNumbers,
+            List<@NotNull @Pattern(regexp = WHO, message = WHO_MESSAGE) String> accountNumbers,
             @Size(max = 100) String note) {
     }
 
@@ -69,7 +73,9 @@ public final class MoneyRequestDtos {
             /** Received requests: who is asking, if their name could be looked up. */
             String requesterName,
             /** Sent requests: the bill split this request is part of, or null. */
-            UUID splitId) {
+            UUID splitId,
+            /** Sent requests: the payment name that was asked, or null when it was an account number. */
+            String askedAddress) {
     }
 
     /** Waiting requests first, then the last 60 days of answered ones, newest first within each. */

@@ -1,5 +1,6 @@
 package com.bank.account.scheduled;
 
+import com.bank.account.AccountDormantException;
 import com.bank.account.InsufficientFundsException;
 import com.bank.account.TransferLimitExceededException;
 import com.bank.common.ResourceNotFoundException;
@@ -33,6 +34,8 @@ public class ScheduledPaymentRunner {
             String result;
             try {
                 result = payments.sendIfDue(id) ? "SENT" : "NOT_DUE";
+            } catch (AccountDormantException e) {
+                result = problem(id, "The account is dormant. Ask the bank to reactivate it.");
             } catch (InsufficientFundsException e) {
                 result = problem(id, "There wasn't enough money in the account.");
             } catch (TransferLimitExceededException e) {

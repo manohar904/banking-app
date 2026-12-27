@@ -33,6 +33,9 @@ class MyDataController {
                 .add("known-browsers", """
                         select first_seen_at, last_seen_at
                         from known_devices where user_id = ? order by first_seen_at""", user)
+                .add("sign-ins", """
+                        select outcome, browser, network, at
+                        from sign_in_history where user_id = ? order by id""", user)
                 .parts();
     }
 }

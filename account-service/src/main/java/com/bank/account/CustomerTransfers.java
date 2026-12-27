@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -66,6 +67,18 @@ public class CustomerTransfers {
      * already checked that the account is the customer's.
      */
     public AccountResponse transfer(Long customerId, Long fromAccountId, String toAccountNumber, BigDecimal amount) {
+        BigDecimal inInr = requireWithinToday(customerId, fromAccountId, amount);
+        AccountResponse sent = accountService.transfer(fromAccountId, toAccountNumber, amount, customerId);
+        paymentFlags.transferSent(customerId, accountRepository.findById(fromAccountId).orElseThrow(), toAccountNumber, inInr);
+        return sent;
+    }
+
+    /**
+     * Refuses an amount that would take the customer over today's limit. Their lock is held until the caller's
+     * transaction commits. Also for bill payments, which share the limit. Returns the amount's value in rupees.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal requireWithinToday(Long customerId, Long fromAccountId, BigDecimal amount) {
         customerLock.lock(customerId);
         BigDecimal inInr = inInr(fromAccountId, amount);
         BigDecimal dailyLimit = limits.today(customerId);
@@ -77,9 +90,7 @@ public class CustomerTransfers {
                     : "This is more than you can send today. Your daily limit is " + dailyLimit.toPlainString() + " INR"
                             + ", and you can still send " + remaining.toPlainString() + " INR today.");
         }
-        AccountResponse sent = accountService.transfer(fromAccountId, toAccountNumber, amount, customerId);
-        paymentFlags.transferSent(customerId, accountRepository.findById(fromAccountId).orElseThrow(), toAccountNumber, inInr);
-        return sent;
+        return inInr;
     }
 
     /**
@@ -111,6 +122,7 @@ public class CustomerTransfers {
         }
         Account from = accountRepository.findById(fromAccountId)
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + fromAccountId + " not found."));
+        from.requireNotDormant();
         if (from.available().compareTo(request.amount()) < 0) {
             from.withdraw(request.amount()); // throws, with the usual message; nothing is saved
         }
@@ -140,7 +152,7 @@ public class CustomerTransfers {
     }
 
     /**
-     * Transfers the customer sent themselves today, from their own accounts and joint accounts they hold. Older
+     * Transfers and bill payments the customer sent themselves today, from their own accounts and joint accounts they hold. Older
      * entries have no sender recorded; they were all sent by the account's owner.
      */
     private BigDecimal sentToday(Long customerId) {
@@ -150,7 +162,7 @@ public class CustomerTransfers {
                 join accounts a on a.id = t.account_id
                 where (a.customer_id = ? or a.id in (select account_id from account_holders where customer_id = ?))
                   and coalesce(t.sent_by_customer_id, a.customer_id) = ?
-                  and t.type = 'TRANSFER_OUT' and t.by_customer and t.created_at >= ?
+                  and t.type in ('TRANSFER_OUT', 'BILL_PAYMENT') and t.by_customer and t.created_at >= ?
                 """, BigDecimal.class, customerId, customerId, customerId, java.sql.Timestamp.from(startOfDay));
     }
 }

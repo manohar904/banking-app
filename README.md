@@ -260,6 +260,16 @@ new once, at their next sign-in, as do browsers whose cookies were cleared. Brow
 days are forgotten. If `auth-service` can't be asked, the sign-in still goes ahead (the gateway logs a
 warning) and no message is sent.
 
+### Sign-in history
+
+**Devices** also has **Recent sign-ins**: the person's last 30 sign-ins, wrong passwords and wrong codes, with the
+browser, the kind of network and the time, so they can spot one that wasn't them. Customers and staff each see only
+their own. Tries refused by the [sign-in limits](#sign-in-limits) are not listed, so guessing can't fill the list,
+and a try with an email nobody has is not kept. Neither is the address. Entries are deleted after 90 days.
+
+`GET /api/auth/sign-ins` in `auth-service`; table `sign_in_history` (auth migration V11). **Download my data**
+includes them.
+
 ### Transaction emails
 
 Customers get an email for every deposit, withdrawal, transfer and loan payment, unless staff turn it off on the
@@ -501,6 +511,32 @@ The account's owner and staff can set them up.
 API: `GET /api/accounts/{id}/round-up` (204 when off), `PUT /api/accounts/{id}/round-up` with
 `{"savingsAccountId", "roundTo"}` (1, 5 or 10), and `DELETE /api/accounts/{id}/round-up`.
 
+### Auto-sweep
+
+A checking account can keep a chosen amount and move the rest to savings by itself. On the account's page, **Turn on
+auto-sweep** picks the savings account (one of the same customer's) and the amount to keep; the card then shows what
+was moved this month and in total, with **Change** and **Turn off**. Once a day, normally just after midnight, what
+is over that amount moves; the first time is the day after it is turned on or changed. Less than 1.00 over is left
+alone, and an overdraft is never used.
+
+Each sweep is a pair of ledger entries (`SWEEP_OUT` and `SWEEP_IN`, sharing a transfer id). As with round-ups,
+statements count them, spending alerts and the daily transfer limit don't. Each sends a transaction email. Rupee
+accounts only. API: `GET`, `PUT` (`{"savingsAccountId", "keepAmount"}`) and `DELETE /api/accounts/{id}/sweep`.
+Migration V42 adds `auto_sweeps`.
+
+### Dormant accounts
+
+An account with no money in or out for 24 months (`DORMANT_AFTER_MONTHS`) is marked dormant, once a night. Money can
+still come in and interest is still paid, but nothing can be taken out: not by the customer, by staff or by automatic
+payments. The customer is always emailed. Staff press **Reactivate** on the account's page once they have made sure
+it is the customer asking, and the customer is emailed again. A payment coming in does not reactivate it.
+
+Interest and cashback, which the bank pays by itself, don't count as use. An account with a loan or loan request, a
+scheduled payment, a fixed or recurring deposit, or pocket money paid from it is never marked.
+
+API: `POST /api/accounts/{id}/reactivate`, staff only; accounts carry `dormantSince`. Events `ACCOUNT_DORMANT` and
+`ACCOUNT_REACTIVATED`. Migration V45.
+
 ### Account nicknames
 
 Any account can be given a name of up to 30 characters, such as "Bills" or "Rainy day". On the account's
@@ -684,6 +720,32 @@ staff dashboard shows the total locked away. Table `fixed_deposits` (migration V
 API, for whoever may use the account and for staff: `GET` and `POST /api/accounts/{id}/fixed-deposits`
 (`{"amount", "months"}`), and `POST /api/accounts/{id}/fixed-deposits/{depositId}/close`.
 
+### Recurring deposits
+
+An account's page also has **Recurring deposits**: save the same amount every month for 6, 12 or 24 months at a
+fixed rate. The first payment is taken when it is opened and the others on the same day of each month
+(`RECURRING_DEPOSIT_OUT`, category Savings, not spending for alerts). At the end everything saved comes back to the
+same account as `RECURRING_DEPOSIT_IN`, with an `INTEREST` entry for what it earned. Each payment earns interest for
+the days it was held, worked out as for fixed deposits. The rates are set in `.env` and a deposit keeps the ones it
+was opened with:
+
+| Length | Setting | Default, a year |
+| --- | --- | --- |
+| 6 months | `RECURRING_DEPOSIT_RATE_6_MONTHS` | 4.50% |
+| 12 months | `RECURRING_DEPOSIT_RATE_12_MONTHS` | 5.00% |
+| 24 months | `RECURRING_DEPOSIT_RATE_24_MONTHS` | 5.50% |
+| Closed early, for the days held | `RECURRING_DEPOSIT_EARLY_RATE` | 1.00% |
+
+It saves between 100.00 and 25,000.00 a month from the account's own free money, never its overdraft or pots, and an
+account can have 5 at once. A job runs every hour, at 30 past. A payment the account has too little money for is
+tried every hour for 3 days (the customer is told once), then that month is missed: there is no charge, the deposit
+carries on and simply pays out less. Opening, each payment, a payment that couldn't be taken and paying out send a
+transaction email. The staff dashboard shows the total saved in them. Migration V41 adds `recurring_deposits` and
+`recurring_deposit_payments`.
+
+API, for whoever may use the account and for staff: `GET` and `POST /api/accounts/{id}/recurring-deposits`
+(`{"monthlyAmount", "months"}`), and `POST /api/accounts/{id}/recurring-deposits/{depositId}/close`.
+
 ### Spending alerts
 
 Any account can have one spending alert: an amount of money out per calendar month (in
@@ -771,6 +833,11 @@ limit, or **Decline** it, which the asker is told about. The asker sees each req
 cancel it while it is waiting. Unanswered requests expire after 30 days; answered ones stay in the lists
 for 60 days.
 
+Instead of an account number, the asker can type the other person's [payment name](#pay-by-name), such as
+`ramu@bank`, here and when splitting a bill. The name is looked up when the request is sent, so it still reaches
+the same person if they change the name later, and the asker's list shows the name they typed (`askedAddress`,
+migration V43).
+
 The asker never sees the other person's name, only the account number they typed (or their own payee
 name for it), so typing account numbers can't be used to find out whose they are. Paying twice pays
 once, and with too little money nothing is paid and the request keeps waiting. A customer can have 20
@@ -853,7 +920,7 @@ parent's limit.
 For an income tax return, a customer downloads an **interest certificate** for an Indian financial year
 (1 April to 31 March) from their page: pick the year (last year's is chosen, since that is the one a return
 needs) and **Download**. The PDF lists each account the customer owns with the savings interest paid into it and
-the interest of fixed deposits paid out in that year, in the account's currency, and the total in rupees (each
+the interest of fixed and recurring deposits paid out in that year, in the account's currency, and the total in rupees (each
 payment at its value in rupees when it was paid). It says that no tax was deducted at source, since the bank
 deducts none. The current year is marked "so far".
 
@@ -894,6 +961,25 @@ The API is `/api/payment-address` in `account-service`: `GET` (a customer's own;
 `PUT` (customers: `handle`, `accountId`), `DELETE` (the customer, or staff with `customerId=`) and
 `GET /lookup?address=` (anyone signed in). Migration V39 adds the `payment_addresses` table; events
 `PAYMENT_ADDRESS_SET` and `PAYMENT_ADDRESS_REMOVED`. **Download my data** includes it.
+
+### Bill payments
+
+Customers pay electricity, phone and other bills with **Pay a bill** under **Bills** on their page: who to pay, the
+number on the bill, the amount and one of the rupee accounts they hold. The last 20 are listed, with **Pay again**
+to fill in the same biller and number. Staff keep the list of companies under **Billers** on the start page: add
+one, change it, or turn it off (past payments keep it, so billers are never deleted). The **Bills** section appears
+once there is a biller. Billers are only names in this system: the money leaves the account, as with a cash
+withdrawal, and nothing is sent to a real company.
+
+A payment is a `BILL_PAYMENT` entry that names the biller on statements, in category Bills. It counts towards
+spending alerts and **the daily transfer limit**, which transfers and bills share, and is rounded up like other
+payments. The emailed code and the limit for new payees don't apply, since only staff decide who is on the list.
+It sends a transaction email. The number on the bill stays out of events and the audit log.
+
+API: `GET /api/billers` (customers get the active ones), `POST` and `PUT /api/billers/{id}` (staff), `GET
+/api/bill-payments` (a customer's own; staff add `customerId=`) and `POST /api/bill-payments` (customers:
+`accountId`, `billerId`, `reference`, `amount`). Migration V44 adds `billers`, `bill_payments` and
+`account_transactions.biller_name`.
 
 ### Second approval
 
@@ -948,7 +1034,7 @@ that value (`account_transactions.amount_inr`, filled in by the database when it
 accounts (limits, the staff dashboard, the interest report, monthly summary totals) add up correctly; the dashboard
 counts foreign balances at today's rates.
 
-Only rupee accounts can have loans, credit card payments or cashback, overdrafts, fixed deposits, round-ups,
+Only rupee accounts can have loans, credit card payments or cashback, overdrafts, fixed or recurring deposits, round-ups,
 scheduled payments, money requests or pocket money. Migration V37 adds `accounts.currency`, the `exchange_rates`
 table, and the rupee value and conversion details on each entry.
 
@@ -957,8 +1043,8 @@ table, and the rupee value and conversion details on each entry.
 A customer can download everything the bank holds about them: **Download my data** at the top of the page gives a
 ZIP with a `README.txt` and one JSON file per kind of thing (profile, Help conversations and messages,
 notifications, sign-in details and known browsers, accounts including joint ones, transactions, categories, goals,
-pots, round-ups, budgets, fixed deposits, cards and their statements and cashback, loans and repayments, payees,
-scheduled payments, money requests, disputes, flagged payments and the daily transfer limit). Times are in UTC.
+pots, round-ups, auto-sweep, budgets, fixed and recurring deposits, cards and their statements and cashback, loans and repayments, payees,
+scheduled payments, bill payments, money requests, disputes, flagged payments and the daily transfer limit). Times are in UTC.
 
 Left out on purpose: the password hash, sign-in and transfer codes, which member of staff did what, staff's notes
 about the customer, why a payment was flagged, and other people's details (the other holder of a joint account, the

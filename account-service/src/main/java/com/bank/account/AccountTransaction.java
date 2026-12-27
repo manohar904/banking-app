@@ -37,7 +37,7 @@ public class AccountTransaction {
     private Account account;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, updatable = false, length = 20)
+    @Column(nullable = false, updatable = false, length = 30)
     private TransactionType type;
 
     @Column(nullable = false, updatable = false, precision = 19, scale = 2)
@@ -50,7 +50,7 @@ public class AccountTransaction {
     @Column(updatable = false)
     private UUID transferId;
 
-    /** True for a transfer the customer sent themselves, which counts towards their daily limit. */
+    /** True for a transfer or bill payment the customer sent themselves, which counts towards their daily limit. */
     @Column(nullable = false, updatable = false)
     private boolean byCustomer;
 
@@ -83,6 +83,10 @@ public class AccountTransaction {
 
     @Column(updatable = false, precision = 19, scale = 8)
     private BigDecimal exchangeRate;
+
+    /** Who a bill was paid to, as it was called then. Empty for everything else. */
+    @Column(updatable = false, length = 60)
+    private String billerName;
 
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
@@ -120,6 +124,15 @@ public class AccountTransaction {
     public static AccountTransaction forCardPayment(Account account, BigDecimal amount, Long cardId) {
         AccountTransaction entry = new AccountTransaction(account, TransactionType.CARD_PAYMENT, amount);
         entry.cardId = cardId;
+        return entry;
+    }
+
+    /** A bill the customer paid. As with the constructor below, call after the balance has changed. */
+    public static AccountTransaction forBill(Account account, BigDecimal amount, String billerName, Long paidBy) {
+        AccountTransaction entry = new AccountTransaction(account, TransactionType.BILL_PAYMENT, amount);
+        entry.billerName = billerName;
+        entry.byCustomer = true;
+        entry.sentByCustomerId = paidBy;
         return entry;
     }
 

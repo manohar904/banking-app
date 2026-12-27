@@ -294,6 +294,21 @@ two copies of the service or after a restart. A month missed while the service w
 back, but only the latest month: there is no catching up on older ones. When this is first deployed, the
 month just gone is sent within the hour.
 
+### Monthly statements by email
+
+A customer can have each month's PDF statements emailed to them: **Monthly statements by email** on their page, off
+unless they turn it on. One email on the 1st has the statement of every account they own that was open in the month
+before (not joint accounts someone else owns). The first is for the month in which they turn it on. Only the customer
+can change it, since it sends account details by email; staff see whether it is on. It is separate from transaction
+emails. The PDFs have no password.
+
+A job in `customer-service` checks every hour, at 5 past (`bank.statement-emails.cron`), and gets the PDFs from
+`account-service` (`/internal/customers/{id}/statements`). `statement_emails` remembers who has had which month; an
+email that fails is tried again hourly for about a day. A month missed while something was down goes out later, but
+only the latest month. API: `PUT /api/customers/{id}/statement-emails` (`{"enabled": true}`). Events
+`STATEMENT_EMAILS_CHANGED` and `STATEMENTS_EMAILED`. Customer migration V11. Needs the same email settings as
+transaction emails.
+
 ### Customer notes
 
 Staff can keep **Notes** on a customer's page, such as "Called on 3 Dec about a lost card", so whoever helps them

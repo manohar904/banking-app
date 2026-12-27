@@ -664,6 +664,28 @@ function transactionEmailsRow(customer) {
     isStaff() ? el("button", { type: "button", onclick: toggle }, enabled ? "Turn off" : "Turn on") : null);
 }
 
+/** Only the customer turns this on or off; staff see it. */
+function statementEmailsRow(customer) {
+  const enabled = customer.statementEmailsEnabled;
+  const toggle = async () => {
+    try {
+      state.customer = await api(`/api/customers/${customer.id}/statement-emails`, { method: "PUT", body: { enabled: !enabled } });
+      toast(enabled ? "Statements won't be emailed any more." : "Your statements will be emailed every month, starting with this one.");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+    renderDetail();
+  };
+  return el("div", { class: "notify-row" },
+    el("div", {},
+      el("strong", {}, "Monthly statements by email "),
+      el("span", { class: `badge ${enabled ? "badge-money" : "badge-off"}` }, enabled ? "On" : "Off"),
+      el("p", { class: "muted" }, isStaff()
+        ? "Each month's PDF statements. Only the customer can change this."
+        : `Each month's PDF statements, sent to ${customer.email} on the 1st. They show your account numbers and payments, so turn this on only if nobody else reads your email.`)),
+    isStaff() ? null : el("button", { type: "button", onclick: toggle }, enabled ? "Turn off" : "Turn on"));
+}
+
 function customerPanel() {
   const { customer, accounts } = state;
   const accountItems = accounts.map((account) => el("li", {},
@@ -693,6 +715,7 @@ function customerPanel() {
         el("button", { type: "button", class: "danger manager-only", onclick: confirmDeleteCustomer }, "Delete"),
         el("button", { type: "button", onclick: closeCustomer }, "Close")) : null),
     transactionEmailsRow(customer),
+    statementEmailsRow(customer),
     notesSection(customer),
     messageCustomerSection(customer),
     familySection(customer),

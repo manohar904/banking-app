@@ -430,6 +430,8 @@ services:
       MAIL_USERNAME: ${ALERT_SMTP_USERNAME:-}
       MAIL_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
       MAIL_FROM: ${ALERT_EMAIL_FROM:-${ALERT_SMTP_USERNAME:-}}
+      # The bank's time zone, as in account-service: which month's statements to email.
+      TRANSFER_LIMIT_TIMEZONE: ${TRANSFER_LIMIT_TIMEZONE:-UTC}
     healthcheck:
       test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://localhost:8081/actuator/health"]
       interval: 10s

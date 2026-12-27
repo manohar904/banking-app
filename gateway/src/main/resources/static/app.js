@@ -666,6 +666,7 @@ function customerPanel() {
     el("span", { class: "account-name" },
       el("span", { class: "account-icon", "aria-hidden": "true" }, account.type.charAt(0)),
       el("span", {}, accountName(account), isJoint(account) ? el("span", { class: "badge badge-off joint-badge" }, "Joint") : null,
+        account.dormantSince ? el("span", { class: "badge badge-danger joint-badge" }, "Dormant") : null,
         el("small", { class: "number muted" }, account.accountNumber))),
     el("span", { class: "money" }, inCurrency(account.balance, account)))));
 
@@ -1059,6 +1060,31 @@ async function holderNames(account) {
 const isJoint = (account) => (account.jointHolderIds?.length ?? 0) > 0;
 
 /** Who holds the account: staff see and change it; a holder is told how a joint account works. */
+/** Says why money can't leave a dormant account; staff can reactivate it. */
+function dormantSection(account) {
+  if (!account.dormantSince) return null;
+  const since = dayFormat.format(new Date(account.dormantSince));
+  const button = isStaff() ? el("button", {
+    type: "button",
+    onclick: async () => {
+      button.disabled = true;
+      try {
+        await api(`/api/accounts/${account.id}/reactivate`, { method: "POST" });
+        toast("The account can be used again.");
+        await selectAccount(account.id);
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+      }
+    },
+  }, "Reactivate") : null;
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" }, el("h3", {}, "Dormant account"), button),
+    el("p", { class: "muted" }, isStaff()
+      ? `Dormant since ${since}: not used for a long time. Money can come in, but not go out. Make sure it is the customer asking before you reactivate it.`
+      : `Dormant since ${since}, because it was not used for a long time. Your money is safe and can still come in, but none can go out. To use it again, write to us under Help.`));
+}
+
 function jointSection(account) {
   const holders = account.jointHolderIds ?? [];
   const ownedByOther = state.customer && account.customerId !== state.customer.id;
@@ -1870,6 +1896,7 @@ function accountPanel() {
         ? el("p", { class: "balance-label" },
           `${moneyFormat.format(account.available)} available, with a ${moneyFormat.format(account.overdraftLimit)} overdraft`)
         : null),
+    dormantSection(account),
     account.type === "CHECKING" ? overdraftSection(account) : null,
     account.type === "SAVINGS" ? el("p", { class: "muted" }, savingsInterestText(account)) : null,
     jointSection(account),

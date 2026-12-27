@@ -83,6 +83,9 @@ final class TransactionMessages {
     /** Published by account-service when cards are frozen or unfrozen. Not about money, like NEW_DEVICE. */
     static final Set<String> CARD_SECURITY = Set.of("CARD_FROZEN", "CARD_UNFROZEN", "ALL_CARDS_FROZEN", "CARD_REPLACED");
 
+    /** Published by account-service when an unused account can't be paid from any more, or can again. Always sent. */
+    static final Set<String> DORMANCY = Set.of("ACCOUNT_DORMANT", "ACCOUNT_REACTIVATED");
+
     /** Exact decimals: as a double, a large amount would show the wrong cents. */
     private static final JsonMapper JSON =
             JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
@@ -108,6 +111,9 @@ final class TransactionMessages {
         }
         if (CARD_SECURITY.contains(type)) {
             return cardSecurity(event, type, data);
+        }
+        if (DORMANCY.contains(type)) {
+            return dormancy(event, type, data);
         }
         if (type.equals(PAYMENT_FLAGGED)) {
             return paymentFlagged(event, data);
@@ -400,6 +406,21 @@ final class TransactionMessages {
                     : null;
             default -> null;
         };
+    }
+
+    /** An account not used for a long time was locked, or unlocked again. */
+    private static Message dormancy(JsonNode event, String type, JsonNode data) {
+        if (!data.has("customerId")) {
+            return null;
+        }
+        String account = "Your account ending " + data.path("accountEnding").asString("");
+        boolean dormant = type.equals("ACCOUNT_DORMANT");
+        return new Message(event.path("eventId").asString(), type, data.path("customerId").asLong(),
+                account + (dormant ? " is now dormant" : " can be used again"),
+                dormant ? "It was not used for " + data.path("months").asInt() + " months. Your money is safe and can still"
+                        + " come in, but none can go out until the bank reactivates the account.\n"
+                        + "To use it again, write to us under Help in the app.\n"
+                        : "The bank reactivated it, so money can be taken out again.\n");
     }
 
     /** A purchase the card's controls stopped, and why. */

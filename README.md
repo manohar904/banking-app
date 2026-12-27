@@ -524,6 +524,19 @@ statements count them, spending alerts and the daily transfer limit don't. Each 
 accounts only. API: `GET`, `PUT` (`{"savingsAccountId", "keepAmount"}`) and `DELETE /api/accounts/{id}/sweep`.
 Migration V42 adds `auto_sweeps`.
 
+### Dormant accounts
+
+An account with no money in or out for 24 months (`DORMANT_AFTER_MONTHS`) is marked dormant, once a night. Money can
+still come in and interest is still paid, but nothing can be taken out: not by the customer, by staff or by automatic
+payments. The customer is always emailed. Staff press **Reactivate** on the account's page once they have made sure
+it is the customer asking, and the customer is emailed again. A payment coming in does not reactivate it.
+
+Interest and cashback, which the bank pays by itself, don't count as use. An account with a loan or loan request, a
+scheduled payment, a fixed or recurring deposit, or pocket money paid from it is never marked.
+
+API: `POST /api/accounts/{id}/reactivate`, staff only; accounts carry `dormantSince`. Events `ACCOUNT_DORMANT` and
+`ACCOUNT_REACTIVATED`. Migration V45.
+
 ### Account nicknames
 
 Any account can be given a name of up to 30 characters, such as "Bills" or "Rainy day". On the account's

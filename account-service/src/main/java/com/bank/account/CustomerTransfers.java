@@ -122,6 +122,7 @@ public class CustomerTransfers {
         }
         Account from = accountRepository.findById(fromAccountId)
                 .orElseThrow(() -> new ResourceNotFoundException("Account " + fromAccountId + " not found."));
+        from.requireNotDormant();
         if (from.available().compareTo(request.amount()) < 0) {
             from.withdraw(request.amount()); // throws, with the usual message; nothing is saved
         }

@@ -36,7 +36,7 @@ class MyDataController {
                 .add("accounts", """
                         select id, account_number, type, currency, nickname, balance, set_aside, overdraft_limit,
                                case when customer_id = ? then 'owner' else 'joint holder' end as you_are,
-                               created_at, updated_at, next_interest_on
+                               created_at, updated_at, next_interest_on, dormant_since
                         from accounts where id in %s order by id""".formatted(MY_ACCOUNTS), c, c, c)
                 .add("account-transactions", """
                         select id, account_id, type, amount, amount_inr, balance_after, counterparty_account_number, transfer_id,

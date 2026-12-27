@@ -157,6 +157,11 @@ bank:
     # Checked every hour, at 10 minutes past, so usually done just after midnight.
     enabled: true
     cron: "0 10 * * * *"
+  dormant-accounts:
+    # Accounts not used for this many months are marked dormant: nothing can be taken out until staff reactivate them.
+    after-months: ${DORMANT_AFTER_MONTHS:24}
+    enabled: true
+    cron: "0 20 2 * * *"
   approvals:
     # Second approval: these staff actions wait until a second member of staff approves them (Approvals).
     enabled: ${APPROVALS_ENABLED:true}

@@ -119,7 +119,8 @@ public class AutoSweeps {
 
     @Transactional(readOnly = true)
     public List<Long> dueIds() {
-        return jdbc.queryForList("select account_id from auto_sweeps where next_on <= ? order by account_id", Long.class,
+        return jdbc.queryForList("select s.account_id from auto_sweeps s join accounts a on a.id = s.account_id "
+                        + "where s.next_on <= ? and a.dormant_since is null order by s.account_id", Long.class,
                 Date.valueOf(LocalDate.now(clock)));
     }
 

@@ -27,7 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * Categories for the money going out of an account, and how much went on each in a month. Only money
  * out (what statements count as money out) has a category. An entry the customer has not sorted gets
- * one from its type: loan and card repayments are LOANS_AND_CARDS, withdrawals CASH, and round-ups, sweeps, deposits
+ * one from its type: loan and card repayments are LOANS_AND_CARDS, bill payments BILLS, withdrawals CASH, and round-ups, sweeps, deposits
  * and transfers to the customer's own accounts SAVINGS; anything else is UNSORTED. Who may see or change the account is
  * checked by the caller.
  */
@@ -53,6 +53,7 @@ public class TransactionCategories {
             coalesce(c.category, case
                 when t.type in ('LOAN_REPAYMENT', 'CARD_PAYMENT') then 'LOANS_AND_CARDS'
                 when t.type = 'WITHDRAWAL' then 'CASH'
+                when t.type = 'BILL_PAYMENT' then 'BILLS'
                 when t.type in ('ROUND_UP_OUT', 'FIXED_DEPOSIT_OUT', 'RECURRING_DEPOSIT_OUT', 'SWEEP_OUT') then 'SAVINGS'
                 when t.type = 'OVERDRAFT_INTEREST' then 'LOANS_AND_CARDS'
                 when t.type = 'TRANSFER_OUT' and exists (select 1 from accounts own

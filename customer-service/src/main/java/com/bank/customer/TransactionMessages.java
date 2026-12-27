@@ -459,6 +459,7 @@ final class TransactionMessages {
                     "Recurring deposit payment of %s could not be taken from your account ending %s";
             case "RECURRING_DEPOSIT_PAID_OUT" -> "Recurring deposit paid out: %s into your account ending %s";
             case "AUTO_SWEEP_MOVED" -> "Auto-sweep moved %s to savings from your account ending %s";
+            case "BILL_PAID" -> "Bill payment of %s from your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";
@@ -517,6 +518,10 @@ final class TransactionMessages {
                     + ". Purchases that would go over it are refused.\n";
         }
         if (data.path("balanceAfter").isNumber()) {
+            if (data.has("biller")) {
+                return "Paid to: " + data.path("biller").asString() + "\n"
+                        + "New balance: " + money(data.path("balanceAfter")) + "\n";
+            }
             String fixedDeposit = "";
             if (data.has("maturesOn") && data.path("months").isNumber()) {
                 fixedDeposit = "The same is saved every month for " + data.path("months").asInt()

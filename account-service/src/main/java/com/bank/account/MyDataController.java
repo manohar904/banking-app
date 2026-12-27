@@ -40,7 +40,7 @@ class MyDataController {
                         from accounts where id in %s order by id""".formatted(MY_ACCOUNTS), c, c, c)
                 .add("account-transactions", """
                         select id, account_id, type, amount, amount_inr, balance_after, counterparty_account_number, transfer_id,
-                               original_amount, original_currency, exchange_rate, loan_id, card_id, by_customer, created_at
+                               original_amount, original_currency, exchange_rate, loan_id, card_id, biller_name, by_customer, created_at
                         from account_transactions where account_id in %s order by account_id, id"""
                         .formatted(MY_ACCOUNTS), c, c)
                 .add("transaction-categories", """
@@ -118,6 +118,10 @@ class MyDataController {
                         select id, from_account_id, to_account_number, amount, day_of_month, reference, status,
                                next_payment_on, last_sent_on, problem, created_at, cancelled_at
                         from scheduled_payments where customer_id = ? order by id""", c)
+                .add("bill-payments", """
+                        select p.id, p.account_id, b.name as biller, p.reference, p.amount, p.paid_at
+                        from bill_payments p join billers b on b.id = p.biller_id
+                        where p.customer_id = ? order by p.id""", c)
                 .add("money-requests", """
                         select id,
                                case when requester_customer_id = ? then 'you asked' else 'you were asked' end as direction,

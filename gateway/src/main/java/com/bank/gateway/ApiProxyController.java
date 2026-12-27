@@ -160,6 +160,8 @@ public class ApiProxyController {
                 || path.equals("/api/disputes") || path.startsWith("/api/disputes/")
                 || path.equals("/api/children") || path.startsWith("/api/children/")
                 || path.equals("/api/exchange-rates") || path.startsWith("/api/exchange-rates/")
+                || path.equals("/api/billers") || path.startsWith("/api/billers/")
+                || path.equals("/api/bill-payments")
                 || path.equals("/api/approvals") || path.startsWith("/api/approvals/")
                 || path.equals("/api/payment-address") || path.startsWith("/api/payment-address/")
                 || path.equals("/api/dashboard") || path.startsWith("/api/reports/")) {

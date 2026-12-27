@@ -324,6 +324,7 @@ async function selectCustomer(id) {
     state.notes = isStaff() ? await fetchNotes(id) : null;
     state.family = await fetchFamily(id);
     state.paymentAddress = await api(isStaff() ? `/api/payment-address?customerId=${id}` : "/api/payment-address").catch(() => undefined);
+    state.bills = await fetchBills(id);
     state.childHistory = null;
     if (version !== selectionVersion) return;
     state.account = null;
@@ -466,6 +467,8 @@ function welcomePanel() {
         el("strong", {}, "Disputes"), el("span", {}, "Decide on payments customers reported.")),
       el("button", { type: "button", class: "welcome-tile tile-rates", onclick: () => openExchangeRates() },
         el("strong", {}, "Exchange rates"), el("span", {}, "Set the rates for USD, EUR, GBP and AED.")),
+      el("button", { type: "button", class: "welcome-tile tile-rates", onclick: () => openBillers() },
+        el("strong", {}, "Billers"), el("span", {}, "Keep the list of companies customers can pay bills to.")),
       el("button", { type: "button", class: "welcome-tile tile-approvals", onclick: () => openApprovals() },
         el("strong", {}, "Approvals"), el("span", {}, "Approve or turn down big actions colleagues asked for.")),
       el("button", { type: "button", class: "welcome-tile tile-staff", onclick: () => openStaff() },
@@ -693,6 +696,7 @@ function customerPanel() {
     ...cardsSection(),
     ...disputesSection(),
     ...moneyRequestsSection(),
+    ...billsSection(),
     ...scheduledSection(),
     ...payeesSection(),
     ...loansSection());
@@ -850,6 +854,7 @@ function entryLabel(entry) {
   if (entry.type === "CARD_PAYMENT") return "Credit card payment";
   if (entry.type === "ROUND_UP_OUT") return `Round-up to savings ${entry.counterpartyAccountNumber}`;
   if (entry.type === "ROUND_UP_IN") return `Round-up from ${entry.counterpartyAccountNumber}`;
+  if (entry.type === "BILL_PAYMENT") return `Bill payment to ${entry.billerName}`;
   if (entry.type === "SWEEP_OUT") return `Auto-sweep to ${otherAccountText(entry.counterpartyAccountNumber)}`;
   if (entry.type === "SWEEP_IN") return `Auto-sweep from ${otherAccountText(entry.counterpartyAccountNumber)}`;
   if (entry.type === "OVERDRAFT_INTEREST") return "Overdraft interest";
@@ -1922,6 +1927,7 @@ const SEARCH_KINDS = [
   ["TRANSFER_IN", "Transfers received", [["type", "TRANSFER_IN"]]],
   ["DEPOSIT", "Deposits", [["type", "DEPOSIT"]]],
   ["WITHDRAWAL", "Withdrawals", [["type", "WITHDRAWAL"]]],
+  ["BILL_PAYMENT", "Bill payments", [["type", "BILL_PAYMENT"]]],
   ["CARD_PAYMENT", "Credit card payments", [["type", "CARD_PAYMENT"]]],
   ["LOAN", "Loans", [["type", "LOAN_PAYOUT"], ["type", "LOAN_REPAYMENT"]]],
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
@@ -6002,4 +6008,180 @@ function interestCertificateRow(customer) {
   return el("p", { class: "notify-row" },
     el("span", {}, el("strong", {}, "Interest certificate"), isStaff() ? " for a tax return, financial year " : " for your tax return, financial year "),
     el("span", { class: "button-row" }, year, button));
+}
+
+/* ---------- Bill payments ---------- */
+
+const BILLER_CATEGORIES = [["ELECTRICITY", "Electricity"], ["GAS", "Gas"], ["WATER", "Water"], ["PHONE", "Phone"],
+  ["INTERNET", "Internet"], ["INSURANCE", "Insurance"], ["SCHOOL", "School"], ["OTHER", "Other"]];
+const billerCategory = (value) => BILLER_CATEGORIES.find(([key]) => key === value)?.[1] ?? "Other";
+
+/** { billers, payments } for a customer's page, or undefined when they can't be loaded. */
+async function fetchBills(customerId) {
+  try {
+    const [billers, payments] = await Promise.all([api("/api/billers"), api(`/api/bill-payments?customerId=${customerId}`)]);
+    return { billers, payments };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The accounts bills can be paid from: rupee ones. */
+const billAccounts = () => state.accounts.filter((account) => (account.currency ?? "INR") === "INR");
+
+/** The last bills paid, and for customers a way to pay one or pay the same one again. */
+function billsSection() {
+  const bills = state.bills;
+  if (bills === undefined) return [];
+  const active = bills.billers.filter((biller) => biller.active);
+  if (!active.length && !bills.payments.length) return []; // Staff haven't added any billers.
+  const canPay = !isStaff() && active.length > 0 && billAccounts().length > 0;
+  const rows = bills.payments.map((payment) => el("tr", {},
+    el("td", {}, el("span", {}, payment.biller), el("small", { class: "muted block" }, payment.reference)),
+    el("td", { class: "right number" }, moneyFormat.format(payment.amount)),
+    el("td", {}, dateFormat.format(new Date(payment.paidAt)), el("small", { class: "muted block" }, `from ${payment.accountNumber}`)),
+    el("td", { class: "right" }, canPay && payment.billerActive
+      ? el("button", { type: "button", "aria-label": `Pay ${payment.biller} again`, onclick: () => openPayBill(payment) }, "Pay again") : null)));
+  return [
+    el("div", { class: "panel-head spaced-top" },
+      el("h3", {}, "Bills"),
+      canPay ? el("button", { type: "button", onclick: () => openPayBill() }, "Pay a bill") : null),
+    rows.length
+      ? el("div", { class: "table-wrap" }, el("table", {},
+          el("thead", {}, el("tr", {},
+            el("th", { scope: "col" }, "Paid to"),
+            el("th", { scope: "col", class: "right" }, "Amount"),
+            el("th", { scope: "col" }, "When"),
+            el("th", { scope: "col", class: "right" }, ""))),
+          el("tbody", {}, ...rows)))
+      : el("p", { class: "empty" }, isStaff() ? "No bills paid." : "No bills paid yet. Pay electricity, phone and other bills straight from your account."),
+  ];
+}
+
+/** again: a past payment to fill the form from; the amount is left to type, since bills differ. */
+function openPayBill(again = null) {
+  const biller = el("select", { name: "billerId" }, ...BILLER_CATEGORIES.flatMap(([category, label]) => {
+    const billers = state.bills.billers.filter((one) => one.active && one.category === category);
+    return billers.length ? [el("optgroup", { label }, ...billers.map((one) => el("option", { value: one.id }, one.name)))] : [];
+  }));
+  const referenceLabel = el("span", {});
+  const reference = el("input", { name: "reference", autocomplete: "off", maxlength: "30", required: "" });
+  const showLabel = () => {
+    referenceLabel.textContent = state.bills.billers.find((one) => String(one.id) === biller.value)?.referenceLabel ?? "Reference";
+  };
+  biller.onchange = showLabel;
+  if (again) {
+    biller.value = String(again.billerId);
+    reference.value = again.reference;
+  }
+  showLabel();
+  const account = el("select", { name: "accountId" }, ...billAccounts().map((one) =>
+    el("option", { value: one.id, selected: one.id === again?.accountId ? "" : null },
+      `${accountName(one)} ${one.accountNumber} (${moneyFormat.format(one.available ?? one.balance)})`)));
+  openFormDialog("Pay a bill", "The money leaves your account straight away and counts towards your daily transfer limit. Check the number on your bill first.", [
+    el("label", {}, "Who to pay", biller, fieldError("billerId")),
+    el("label", {}, referenceLabel, reference, fieldError("reference")),
+    el("label", {}, "Amount", el("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "0.00", required: "" }), fieldError("amount")),
+    el("label", {}, "Pay from", account, fieldError("accountId")),
+  ], "Pay", async (form) => {
+    const paid = await api("/api/bill-payments", {
+      method: "POST",
+      body: {
+        accountId: Number(form.elements.accountId.value),
+        billerId: Number(form.elements.billerId.value),
+        reference: form.elements.reference.value.trim(),
+        // As a string, so no cents are lost on the way.
+        amount: form.elements.amount.value.trim().replace(/,/g, ""),
+      },
+    });
+    toast(`Paid ${moneyFormat.format(paid.amount)} to ${paid.biller}.`);
+    await selectCustomer(state.customer.id);
+  });
+}
+
+const fieldError = (name) => el("span", { class: "field-error", "data-error-for": name });
+
+/** A dialog with one form, made when it is needed and thrown away when it closes. action gets the form. */
+function openFormDialog(title, message, fields, submitLabel, action) {
+  const dialog = el("dialog", {});
+  const form = el("form", { method: "dialog", novalidate: "" },
+    el("h2", {}, title),
+    message ? el("p", { class: "muted" }, message) : null,
+    el("p", { class: "form-error", "data-form-error": "", hidden: "" }),
+    ...fields,
+    el("div", { class: "actions" },
+      el("button", { type: "button", onclick: () => dialog.close() }, "Cancel"),
+      el("button", { type: "submit", class: "primary" }, submitLabel)));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    submitDialog(dialog, form, () => action(form));
+  };
+  dialog.append(form);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+/** Staff: the billers customers can pay. Turned off rather than deleted, since past payments keep them. */
+async function openBillers() {
+  let billers;
+  try {
+    billers = await api("/api/billers");
+  } catch (error) {
+    toast(error.message, "error");
+    return;
+  }
+  const dialog = el("dialog", { class: "rates-dialog" });
+  const edit = (biller) => {
+    dialog.close();
+    openBillerForm(biller);
+  };
+  const toggle = async (biller) => {
+    try {
+      await api(`/api/billers/${biller.id}`, { method: "PUT", body: { ...biller, active: !biller.active } });
+      toast(biller.active ? `${biller.name} can't be paid any more.` : `${biller.name} can be paid again.`);
+      dialog.close();
+      openBillers();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  };
+  dialog.append(
+    el("h2", {}, "Billers"),
+    el("p", { class: "muted" }, "The companies customers can pay from their account. Turning one off stops new payments; past ones stay."),
+    billers.length ? el("ul", { class: "pot-list" }, ...billers.map((biller) => el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", {}, biller.name),
+        el("div", { class: "button-row" },
+          el("button", { type: "button", onclick: () => edit(biller) }, "Change"),
+          el("button", { type: "button", onclick: () => toggle(biller) }, biller.active ? "Turn off" : "Turn on"))),
+      el("p", { class: "muted" }, `${billerCategory(biller.category)} · ${biller.referenceLabel}${biller.active ? "" : " · off"}`))))
+      : el("p", { class: "empty" }, "No billers yet. Customers see Bills once there is one."),
+    el("div", { class: "actions" },
+      el("button", { type: "button", onclick: () => dialog.close() }, "Close"),
+      el("button", { type: "button", class: "primary", onclick: () => edit(null) }, "Add a biller")));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function openBillerForm(biller) {
+  openFormDialog(biller ? `Change ${biller.name}` : "Add a biller", null, [
+    el("label", {}, "Name", el("input", { name: "name", maxlength: "60", autocomplete: "off", required: "", value: biller?.name ?? "" }), fieldError("name")),
+    el("label", {}, "Kind", el("select", { name: "category" }, ...BILLER_CATEGORIES.map(([value, label]) =>
+      el("option", { value, selected: biller?.category === value ? "" : null }, label))), fieldError("category")),
+    el("label", {}, "What its bills call the customer's number", el("input", { name: "referenceLabel", maxlength: "40", autocomplete: "off", required: "", value: biller?.referenceLabel ?? "Consumer number" }), fieldError("referenceLabel")),
+  ], "Save", async (form) => {
+    await api(biller ? `/api/billers/${biller.id}` : "/api/billers", {
+      method: biller ? "PUT" : "POST",
+      body: {
+        name: form.elements.name.value.trim(),
+        category: form.elements.category.value,
+        referenceLabel: form.elements.referenceLabel.value.trim(),
+        active: biller?.active ?? true,
+      },
+    });
+    toast("Biller saved.");
+    openBillers();
+  });
 }

@@ -351,6 +351,7 @@ public class AccountStatements {
             case RECURRING_DEPOSIT_IN -> "Recurring deposit paid out";
             case SWEEP_OUT -> "Auto-sweep to savings " + entry.getCounterpartyAccountNumber();
             case SWEEP_IN -> "Auto-sweep from " + entry.getCounterpartyAccountNumber();
+            case BILL_PAYMENT -> "Bill payment to " + entry.getBillerName();
             case REFUND -> "Refund of a disputed payment";
         };
     }

@@ -1097,6 +1097,26 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void aBillPaymentAndASweepSayWhereTheMoneyWent() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String data = "\",\"data\":{\"customerId\":" + customer + ",\"accountEnding\":\"2277\",\"amount\":75.50,"
+                + "\"balanceAfter\":20.00";
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"BILL_PAID" + data
+                + ",\"biller\":\"City Power\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"AUTO_SWEEP_MOVED" + data + "}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).hasSize(2)
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject()).isEqualTo("Bill payment of 75.50 from your account ending 2277");
+                    assertThat(message.getText()).contains("Paid to: City Power").contains("New balance: 20.00");
+                })
+                .anySatisfy(message -> assertThat(message.getSubject())
+                        .isEqualTo("Auto-sweep moved 75.50 to savings from your account ending 2277"));
+    }
+
+    @Test
     void aReportedPaymentIsConfirmedAndItsOutcomeTold() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

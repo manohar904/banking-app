@@ -939,6 +939,25 @@ The API is `/api/payment-address` in `account-service`: `GET` (a customer's own;
 `GET /lookup?address=` (anyone signed in). Migration V39 adds the `payment_addresses` table; events
 `PAYMENT_ADDRESS_SET` and `PAYMENT_ADDRESS_REMOVED`. **Download my data** includes it.
 
+### Bill payments
+
+Customers pay electricity, phone and other bills with **Pay a bill** under **Bills** on their page: who to pay, the
+number on the bill, the amount and one of the rupee accounts they hold. The last 20 are listed, with **Pay again**
+to fill in the same biller and number. Staff keep the list of companies under **Billers** on the start page: add
+one, change it, or turn it off (past payments keep it, so billers are never deleted). The **Bills** section appears
+once there is a biller. Billers are only names in this system: the money leaves the account, as with a cash
+withdrawal, and nothing is sent to a real company.
+
+A payment is a `BILL_PAYMENT` entry that names the biller on statements, in category Bills. It counts towards
+spending alerts and **the daily transfer limit**, which transfers and bills share, and is rounded up like other
+payments. The emailed code and the limit for new payees don't apply, since only staff decide who is on the list.
+It sends a transaction email. The number on the bill stays out of events and the audit log.
+
+API: `GET /api/billers` (customers get the active ones), `POST` and `PUT /api/billers/{id}` (staff), `GET
+/api/bill-payments` (a customer's own; staff add `customerId=`) and `POST /api/bill-payments` (customers:
+`accountId`, `billerId`, `reference`, `amount`). Migration V44 adds `billers`, `bill_payments` and
+`account_transactions.biller_name`.
+
 ### Second approval
 
 Some staff actions happen only once a **second member of staff** approves them, so one person can't move large
@@ -1002,7 +1021,7 @@ A customer can download everything the bank holds about them: **Download my data
 ZIP with a `README.txt` and one JSON file per kind of thing (profile, Help conversations and messages,
 notifications, sign-in details and known browsers, accounts including joint ones, transactions, categories, goals,
 pots, round-ups, auto-sweep, budgets, fixed and recurring deposits, cards and their statements and cashback, loans and repayments, payees,
-scheduled payments, money requests, disputes, flagged payments and the daily transfer limit). Times are in UTC.
+scheduled payments, bill payments, money requests, disputes, flagged payments and the daily transfer limit). Times are in UTC.
 
 Left out on purpose: the password hash, sign-in and transfer codes, which member of staff did what, staff's notes
 about the customer, why a payment was flagged, and other people's details (the other holder of a joint account, the

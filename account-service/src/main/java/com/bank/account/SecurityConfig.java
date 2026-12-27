@@ -90,6 +90,10 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/disputes").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.POST, "/api/disputes").hasRole("CUSTOMER")
                 .requestMatchers(HttpMethod.POST, "/api/disputes/*/resolve").hasRole("STAFF")
+                // Bills: staff keep the billers; customers pay them; both see billers and past payments.
+                .requestMatchers(HttpMethod.GET, "/api/billers", "/api/bill-payments").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers("/api/billers", "/api/billers/*").hasRole("STAFF")
+                .requestMatchers(HttpMethod.POST, "/api/bill-payments").hasRole("CUSTOMER")
                 // Payees: customers and staff both save, list and remove them. PayeeService checks
                 // that a customer only touches their own.
                 .requestMatchers(HttpMethod.GET, "/api/payees").hasAnyRole(ServiceSecurity.PEOPLE)

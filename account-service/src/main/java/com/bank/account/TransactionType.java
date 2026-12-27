@@ -34,15 +34,17 @@ public enum TransactionType {
     SWEEP_OUT,
     /** The same money, arriving in savings. */
     SWEEP_IN,
+    /** A bill paid to one of the billers staff keep. */
+    BILL_PAYMENT,
     /** A disputed payment the bank refunded. */
     REFUND;
 
     /** What statements and the money in and out chart count as money out. */
     public static final Set<TransactionType> MONEY_OUT = Collections.unmodifiableSet(
             EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT, ROUND_UP_OUT, OVERDRAFT_INTEREST,
-                    FIXED_DEPOSIT_OUT, RECURRING_DEPOSIT_OUT, SWEEP_OUT));
+                    FIXED_DEPOSIT_OUT, RECURRING_DEPOSIT_OUT, SWEEP_OUT, BILL_PAYMENT));
 
     /** Money out that is spending, for spending alerts: not round-ups, sweeps or deposits, which are saved, nor charges. */
     public static final Set<TransactionType> SPENDING = Collections.unmodifiableSet(
-            EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT));
+            EnumSet.of(WITHDRAWAL, TRANSFER_OUT, LOAN_REPAYMENT, CARD_PAYMENT, BILL_PAYMENT));
 }

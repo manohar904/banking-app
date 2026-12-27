@@ -16,6 +16,8 @@ public interface AccountRepository extends JpaRepository<Account, Long> {
 
     boolean existsByCustomerId(Long customerId);
 
+    List<Account> findByCustomerIdOrderById(Long customerId);
+
     boolean existsByIdAndCustomerId(Long id, Long customerId);
 
     /** The customer's own accounts and the joint accounts they hold with someone else. */

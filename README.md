@@ -294,6 +294,21 @@ two copies of the service or after a restart. A month missed while the service w
 back, but only the latest month: there is no catching up on older ones. When this is first deployed, the
 month just gone is sent within the hour.
 
+### Monthly statements by email
+
+A customer can have each month's PDF statements emailed to them: **Monthly statements by email** on their page, off
+unless they turn it on. One email on the 1st has the statement of every account they own that was open in the month
+before (not joint accounts someone else owns). The first is for the month in which they turn it on. Only the customer
+can change it, since it sends account details by email; staff see whether it is on. It is separate from transaction
+emails. The PDFs have no password.
+
+A job in `customer-service` checks every hour, at 5 past (`bank.statement-emails.cron`), and gets the PDFs from
+`account-service` (`/internal/customers/{id}/statements`). `statement_emails` remembers who has had which month; an
+email that fails is tried again hourly for about a day. A month missed while something was down goes out later, but
+only the latest month. API: `PUT /api/customers/{id}/statement-emails` (`{"enabled": true}`). Events
+`STATEMENT_EMAILS_CHANGED` and `STATEMENTS_EMAILED`. Customer migration V11. Needs the same email settings as
+transaction emails.
+
 ### Customer notes
 
 Staff can keep **Notes** on a customer's page, such as "Called on 3 Dec about a lost card", so whoever helps them
@@ -536,6 +551,17 @@ scheduled payment, a fixed or recurring deposit, or pocket money paid from it is
 
 API: `POST /api/accounts/{id}/reactivate`, staff only; accounts carry `dormantSince`. Events `ACCOUNT_DORMANT` and
 `ACCOUNT_REACTIVATED`. Migration V45.
+
+### Nominees
+
+An account's owner can name up to four people to receive the money in it if they die, each with a relationship and a
+share; the shares add up to 100%. **Nominees** is on the account's page. Staff see them but can't change them, and
+joint holders don't see them. It is a record for the bank to act on: nothing is paid out by itself. The owner is
+always emailed when they change, without the names.
+
+API: `GET` and `PUT /api/accounts/{id}/nominees` (`{"nominees": [{"name", "relationship", "sharePercent"}]}`; an empty
+list removes them). Event `NOMINEES_CHANGED` with only how many there are. Migration V46 adds `account_nominees`.
+**Download my data** includes them.
 
 ### Account nicknames
 
@@ -983,7 +1009,7 @@ API: `GET /api/billers` (customers get the active ones), `POST` and `PUT /api/bi
 
 ### Second approval
 
-Some staff actions happen only once a **second member of staff** approves them, so one person can't move large
+Some staff actions happen only once a **second member of staff**, a manager, approves them, so one person can't move large
 amounts or raise limits alone:
 
 - deposits, withdrawals and staff transfers of `APPROVAL_AMOUNT` (50,000.00) or more, counted in rupees for
@@ -1003,13 +1029,38 @@ off. Migration V38 adds the `approvals` table; events `APPROVAL_REQUESTED`, `APP
 `APPROVAL_REJECTED` and `APPROVAL_CANCELLED` go in the audit log, and the action itself is recorded as done by
 whoever approved it.
 
-**Adding staff.** Under **Staff** (`/api/auth/staff` in `auth-service`), a member of staff adds a colleague with
-their email and a first password to share securely. While only one member of staff can sign in, they add the
-second alone, so that there is someone to approve their requests. After that, a new member of staff can't sign in
-until someone other than whoever added them approves them; whoever added them can take it back. Every member of
+**Adding staff.** Under **Staff** (`/api/auth/staff` in `auth-service`), a manager adds a colleague with a role,
+their email and a first password to share securely. While there is only one manager, they add people alone,
+so that there can be someone to approve their requests. After that, a new member of staff can't sign in
+until another manager approves them; whoever added them can take it back. Every member of
 staff is emailed about each addition and approval, and each is in the audit log (`STAFF_ADDED`,
 `STAFF_ADDED_PENDING`, `STAFF_APPROVED`, `STAFF_REJECTED`). Auth migration V10 adds `users.pending`,
 `added_by_user_id` and `approved_by_user_id`.
+
+### Staff roles
+
+Each member of staff has a role, shown next to their email:
+
+| Role | May |
+|---|---|
+| **Manager** | do everything |
+| **Teller** | do the daily work: customers and their sign-ins, accounts, deposits, withdrawals, transfers, freezing cards, notes and help. Not the decisions below |
+| **Auditor** | see everything staff can see, and change nothing but their own password and two-step sign-in |
+
+Only managers decide on loans, issue cards and change card, overdraft and daily transfer limits; decide on disputes and
+flagged payments; approve or turn down colleagues' requests; set exchange rates and billers; reactivate dormant accounts;
+delete customers and accounts; and add, approve and change staff. The page hides what someone may not do, and the
+services refuse it with a 403.
+
+Everyone who was on the staff before roles existed is a manager, as is the first staff login. A manager changes a
+colleague's role with **Change role** under **Staff**, never their own, and two managers must be left. The
+colleague is signed out everywhere, so the new role counts at once, and all staff are emailed (event
+`STAFF_ROLE_CHANGED`). Staff who were signed in while this was installed can only read until they sign in again.
+
+The gateway keeps the role in the session and puts it in the internal token (`staffRole`); `ServiceSecurity` refuses
+every change by an auditor before a service's own rules, and `hasAuthority(ServiceSecurity.MANAGER)` marks what is
+for managers. API: `PUT /api/auth/staff/{id}/role` (`{"role": "MANAGER" | "TELLER" | "AUDITOR"}`). Auth migration V12
+adds `users.staff_role`.
 
 ### Foreign currency accounts
 

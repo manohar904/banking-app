@@ -19,6 +19,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -47,6 +48,7 @@ public class ApiProxyController {
                     HttpHeaders.CONTENT_DISPOSITION);
 
     private static final Pattern CUSTOMER_LOGIN = Pattern.compile("/api/customers/[^/]+/login");
+    private static final Pattern STAFF_ROLE = Pattern.compile("/api/auth/staff/(\\d{1,18})/role");
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(2);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
 
@@ -57,11 +59,12 @@ public class ApiProxyController {
     private final String customerUrl;
     private final String accountUrl;
     private final String authUrl;
+    private final SignedInDevices devices;
 
     ApiProxyController(InternalTokens tokens, InternalTls tls, Tracer tracer, Propagator propagator,
             @Value("${bank.services.customer-url}") String customerUrl,
             @Value("${bank.services.account-url}") String accountUrl,
-            @Value("${bank.services.auth-url}") String authUrl) {
+            @Value("${bank.services.auth-url}") String authUrl, SignedInDevices devices) {
         this.httpClient = tls.configure(HttpClient.newBuilder())
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -72,6 +75,7 @@ public class ApiProxyController {
         this.customerUrl = customerUrl;
         this.accountUrl = accountUrl;
         this.authUrl = authUrl;
+        this.devices = devices;
     }
 
     @RequestMapping("/api/**")
@@ -88,7 +92,7 @@ public class ApiProxyController {
         HttpRequest.Builder forwarded = HttpRequest.newBuilder(URI.create(serviceUrl + path + query))
                 .timeout(REQUEST_TIMEOUT)
                 .header(HttpHeaders.AUTHORIZATION,
-                        "Bearer " + tokens.forUser(user.userId(), user.role(), user.customerId()))
+                        "Bearer " + tokens.forUser(user.userId(), user.role(), user.customerId(), user.staffRole()))
                 // Only signed-in users get here, and the services' JSON bodies are small.
                 .method(request.getMethod(), HttpRequest.BodyPublishers.ofByteArray(
                         request.getInputStream().readAllBytes()));
@@ -116,6 +120,10 @@ public class ApiProxyController {
         try (Tracer.SpanInScope scope = tracer.withSpan(call)) {
             HttpResponse<byte[]> answer = httpClient.send(forwarded.build(), HttpResponse.BodyHandlers.ofByteArray());
             call.tag("http.response.status_code", String.valueOf(answer.statusCode()));
+            Matcher staffRole = STAFF_ROLE.matcher(path);
+            if (request.getMethod().equals("PUT") && answer.statusCode() == 200 && staffRole.matches()) {
+                devices.signOutEverywhere(Long.parseLong(staffRole.group(1)));
+            }
             response.setStatus(answer.statusCode());
             RESPONSE_HEADERS.forEach(name ->
                     answer.headers().firstValue(name).ifPresent(value -> response.setHeader(name, value)));

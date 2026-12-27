@@ -53,6 +53,10 @@ class MyDataController {
                 .add("savings-pots", """
                         select id, account_id, name, amount, target_amount, created_at, updated_at
                         from savings_pots where account_id in %s order by id""".formatted(MY_ACCOUNTS), c, c)
+                .add("nominees", """
+                        select n.account_id, n.name, n.relationship, n.share_percent, n.set_at
+                        from account_nominees n join accounts a on a.id = n.account_id
+                        where a.customer_id = ? order by n.id""", c)
                 .add("round-ups", """
                         select account_id, savings_account_id, round_to, created_at, updated_at
                         from round_ups where account_id in %s order by account_id""".formatted(MY_ACCOUNTS), c, c)

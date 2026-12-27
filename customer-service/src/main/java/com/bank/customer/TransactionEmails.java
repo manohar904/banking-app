@@ -69,7 +69,8 @@ public class TransactionEmails {
                 || TransactionMessages.CHILDREN_ALWAYS.contains(message.type())
                 || message.type().equals(TransactionMessages.NEW_DEVICE)
                 || TransactionMessages.CARD_SECURITY.contains(message.type())
-                || TransactionMessages.DORMANCY.contains(message.type());
+                || TransactionMessages.DORMANCY.contains(message.type())
+                || message.type().equals(TransactionMessages.NOMINEES);
         customers.findById(message.customerId())
                 .filter(customer -> alwaysSent || customer.isTransactionEmailsEnabled())
                 .ifPresent(customer -> queue(message, customer));

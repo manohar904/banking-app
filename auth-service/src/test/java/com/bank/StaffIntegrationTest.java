@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.bank.auth.CustomerServiceClient;
 import com.bank.common.security.InternalTokens;
+import com.bank.common.security.StaffRole;
 import com.bank.common.security.TestGateway;
 import com.jayway.jsonpath.JsonPath;
 import java.util.UUID;
@@ -113,12 +115,62 @@ class StaffIntegrationTest {
         add(1L, email.toUpperCase()).andExpect(status().isConflict());
         add(1L, "not-an-email").andExpect(status().isBadRequest());
         mockMvc.perform(as(1L, post("/api/auth/staff")).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\": \"" + uniqueEmail() + "\", \"password\": \"short\"}")).andExpect(status().isBadRequest());
+                .content("{\"email\": \"" + uniqueEmail() + "\", \"password\": \"short\", \"role\": \"TELLER\"}")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void aManagerChangesAColleaguesRoleAndTwoManagersMustBeLeft() throws Exception {
+        jdbc.update("delete from users where role = 'STAFF'");
+        long first = idOf(add(1L, uniqueEmail()));
+        String tellersEmail = uniqueEmail();
+        long teller = idOf(add(first, tellersEmail, "TELLER").andExpect(jsonPath("$.pending").value(false))
+                .andExpect(jsonPath("$.role").value("TELLER")));
+        long second = idOf(add(first, uniqueEmail()).andExpect(jsonPath("$.pending").value(false)));
+        signIn(tellersEmail).andExpect(status().isOk()).andExpect(jsonPath("$.staffRole").value("TELLER"));
+
+        changeRole(first, second, "TELLER").andExpect(status().isConflict()); // would leave one manager
+        changeRole(first, first, "AUDITOR").andExpect(status().isForbidden());
+        changeRole(teller, teller, "MANAGER").andExpect(status().isForbidden()); // whatever the token says
+        changeRole(first, teller, "MANAGER").andExpect(status().isOk()).andExpect(jsonPath("$.role").value("MANAGER"));
+        changeRole(first, second, "AUDITOR").andExpect(status().isOk());
+        changeRole(first, Long.MAX_VALUE, "AUDITOR").andExpect(status().isNotFound());
+        changeRole(first, teller, "BOSS").andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForList("select payload from outbox_events where payload like '%STAFF_ROLE_CHANGED%'",
+                String.class)).hasSizeGreaterThanOrEqualTo(2);
+    }
+
+    @Test
+    void onlyManagersChangeTheStaffButEveryoneKeepsTheirOwnSignIn() throws Exception {
+        for (StaffRole role : new StaffRole[] {StaffRole.TELLER, StaffRole.AUDITOR, null}) {
+            String token = gateway.forStaff(1L, role);
+            mockMvc.perform(as(token, get("/api/auth/staff"))).andExpect(status().isOk());
+            mockMvc.perform(as(token, post("/api/auth/staff")).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.detail").value(role == null
+                            ? "Please sign out and sign in again to do this."
+                            : "Your staff role does not allow this. Ask a manager."));
+            mockMvc.perform(as(token, post("/api/auth/staff/{id}/approve", 1))).andExpect(status().isForbidden());
+            // Not refused for the role: only the empty request is wrong.
+            mockMvc.perform(as(token, post("/api/auth/password")).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(as(gateway.forStaff(1L, StaffRole.AUDITOR), put("/api/customers/{id}/login", 5))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"password\": \"customer-password\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    private ResultActions changeRole(long by, long id, String role) throws Exception {
+        return mockMvc.perform(as(by, put("/api/auth/staff/{id}/role", id)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"role\": \"" + role + "\"}"));
     }
 
     private ResultActions add(long by, String email) throws Exception {
+        return add(by, email, "MANAGER");
+    }
+
+    private ResultActions add(long by, String email, String role) throws Exception {
         return mockMvc.perform(as(by, post("/api/auth/staff")).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\": \"" + email + "\", \"password\": \"" + PASSWORD + "\"}"));
+                .content("{\"email\": \"" + email + "\", \"password\": \"" + PASSWORD + "\", \"role\": \"" + role + "\"}"));
     }
 
     private ResultActions signIn(String email) throws Exception {

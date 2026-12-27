@@ -66,6 +66,11 @@ bank:
   transaction-emails:
     # Empty turns transaction emails off for everyone.
     from: ${MAIL_FROM:}
+  statement-emails:
+    # Emails last month's PDF statements to customers who asked for them, from the same address. Every hour, at 5
+    # past, so on the 1st normally just after midnight in the bank's time zone (the one account-service uses).
+    cron: "0 5 * * * *"
+    time-zone: ${TRANSFER_LIMIT_TIMEZONE:UTC}
   audit:
     path: /api/customers/audit
   services:

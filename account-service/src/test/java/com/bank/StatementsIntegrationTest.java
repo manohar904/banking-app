@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.bank.account.CustomerServiceClient;
 import com.bank.account.card.CardStatements;
+import com.bank.common.security.InternalTokens;
 import com.bank.common.security.TestGateway;
 import com.jayway.jsonpath.JsonPath;
 import com.lowagie.text.pdf.PdfReader;
@@ -65,6 +66,9 @@ class StatementsIntegrationTest {
 
     @Autowired
     private CardStatements cardStatements;
+
+    @Autowired
+    private InternalTokens tokens;
 
     @MockitoBean
     private CustomerServiceClient customerService;
@@ -320,6 +324,26 @@ class StatementsIntegrationTest {
     private void money(long account, String operation, String amount) throws Exception {
         mockMvc.perform(asStaff(post("/api/accounts/{id}/" + operation, account)).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"amount\": " + amount + "}")).andExpect(status().isOk());
+    }
+
+    @Test
+    void customerServiceGetsTheStatementsOfAccountsOpenInThatMonth() throws Exception {
+        long customer = newCustomerId();
+        long old = createAccount(customer);
+        deposit(old, "500.00");
+        moveToLastMonth(old);
+        jdbc.update("update accounts set created_at = created_at - interval '1 month' where id = ?", old);
+        createAccount(customer); // opened this month
+        YearMonth last = YearMonth.now(ZoneOffset.UTC).minusMonths(1);
+        MockHttpServletRequestBuilder request = get("/internal/customers/{id}/statements", customer)
+                .param("month", last.toString());
+
+        mockMvc.perform(as(tokens.forThisService(), request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("statement-" + numberOf(old) + "-" + last + ".pdf"))
+                .andExpect(jsonPath("$[0].content").value(org.hamcrest.Matchers.startsWith("JVBERi"))); // %PDF- in base64
+        mockMvc.perform(asCustomer(customer, get("/internal/customers/{id}/statements", customer)
+                .param("month", last.toString()))).andExpect(status().isForbidden());
     }
 
     private void transfer(long account, String toNumber, String amount) throws Exception {

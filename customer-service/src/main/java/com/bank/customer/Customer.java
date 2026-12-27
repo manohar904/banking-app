@@ -7,6 +7,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -36,6 +37,9 @@ public class Customer {
     @Column(nullable = false)
     private boolean transactionEmailsEnabled = true;
 
+    /** The first month whose statements are emailed; null when the customer has not asked for them. */
+    private LocalDate statementEmailsFrom;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -46,6 +50,14 @@ public class Customer {
 
     public Customer(String firstName, String lastName, String email) {
         update(firstName, lastName, email);
+    }
+
+    public boolean isStatementEmailsEnabled() {
+        return statementEmailsFrom != null;
+    }
+
+    public void setStatementEmailsFrom(LocalDate firstMonth) {
+        this.statementEmailsFrom = firstMonth;
     }
 
     public void setTransactionEmailsEnabled(boolean enabled) {

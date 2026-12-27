@@ -1,6 +1,7 @@
 package com.bank;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -21,10 +23,17 @@ import com.bank.common.security.TestGateway;
 import com.bank.customer.AccountServiceClient;
 import com.bank.customer.AuthServiceClient;
 import com.bank.customer.Notifications;
+import com.bank.customer.StatementEmails;
 import com.bank.customer.TransactionEmails;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
 import java.io.IOException;
+import java.sql.Date;
 import java.time.Duration;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -64,7 +73,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
  */
 @SpringBootTest(properties = {
         "bank.kafka.enabled=false",
-        "bank.transaction-emails.from=bank@example.com"
+        "bank.transaction-emails.from=bank@example.com",
+        "bank.statement-emails.cron=-"
 })
 @AutoConfigureMockMvc
 @Testcontainers
@@ -103,6 +113,9 @@ class CustomerApiIntegrationTest {
 
     @Autowired
     private TransactionEmails transactionEmails;
+
+    @Autowired
+    private StatementEmails statementEmails;
 
     @Autowired
     private Notifications notifications;
@@ -899,7 +912,8 @@ class CustomerApiIntegrationTest {
     private List<SimpleMailMessage> emailsTo(String email) {
         return org.mockito.Mockito.mockingDetails(mail).getInvocations().stream()
                 .filter(invocation -> invocation.getMethod().getName().equals("send"))
-                .map(invocation -> (SimpleMailMessage) invocation.getArgument(0))
+                .map(invocation -> (Object) invocation.getArgument(0))
+                .filter(SimpleMailMessage.class::isInstance).map(SimpleMailMessage.class::cast)
                 .filter(message -> message.getTo()[0].equals(email))
                 .toList();
     }
@@ -1117,17 +1131,71 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
-    void aDormantAccountIsToldEvenWithTransactionEmailsOff() throws Exception {
+    void aDormantAccountAndNewNomineesAreToldEvenWithTransactionEmailsOff() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);
         jdbc.update("update customers set transaction_emails_enabled = false where id = ?", customer);
         String data = "\",\"data\":{\"customerId\":" + customer + ",\"accountEnding\":\"2277\",\"months\":24}}";
         transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"ACCOUNT_DORMANT" + data);
         transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"ACCOUNT_REACTIVATED" + data);
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"NOMINEES_CHANGED" + data);
         transactionEmails.sendPending();
 
         assertThat(emailsTo(email)).extracting(message -> message.getSubject()).containsExactlyInAnyOrder(
-                "Your account ending 2277 is now dormant", "Your account ending 2277 can be used again");
+                "Your account ending 2277 is now dormant", "Your account ending 2277 can be used again",
+                "The nominees of your account ending 2277 were removed");
+    }
+
+    @Test
+    void statementsAreEmailedOnceAMonthToThoseWhoAskedForThem() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        YearMonth last = YearMonth.now(ZoneOffset.UTC).minusMonths(1);
+        when(mail.createMimeMessage()).thenAnswer(call -> new MimeMessage((Session) null));
+        when(accountService.statements(customer, last)).thenReturn(List.of(
+                new AccountServiceClient.Statement("statement-1.pdf", new byte[] {1}),
+                new AccountServiceClient.Statement("statement-2.pdf", new byte[] {2})));
+
+        mockMvc.perform(asStaff(statementEmails(customer, true))).andExpect(status().isForbidden());
+        mockMvc.perform(asCustomer(customer + 1, statementEmails(customer, true))).andExpect(status().isForbidden());
+        mockMvc.perform(asCustomer(customer, statementEmails(customer, true))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.statementEmailsEnabled").value(true));
+        statementEmails.sendDue();
+        assertThat(statementsTo(email)).as("starts with the month still going").isEmpty();
+
+        jdbc.update("update customers set statement_emails_from = ? where id = ?", Date.valueOf(last.atDay(1)), customer);
+        doThrow(new MailSendException("down")).doNothing().when(mail).send(any(MimeMessage.class));
+        statementEmails.sendDue();
+        assertThat(jdbc.queryForObject("select attempts from statement_emails where customer_id = ? and sent_at is null",
+                Integer.class, customer)).isEqualTo(1);
+        statementEmails.sendDue();
+        statementEmails.sendDue();
+
+        List<MimeMessage> tries = statementsTo(email);
+        assertThat(tries).as("one failed, one sent, none again").hasSize(2);
+        MimeMultipart parts = (MimeMultipart) tries.get(1).getContent();
+        assertThat(parts.getCount()).as("the text and two PDFs").isEqualTo(3);
+        assertThat(parts.getBodyPart(1).getFileName()).isEqualTo("statement-1.pdf");
+        assertThat(tries.get(1).getSubject()).startsWith("Your statements for ");
+
+        mockMvc.perform(asCustomer(customer, statementEmails(customer, false)))
+                .andExpect(jsonPath("$.statementEmailsEnabled").value(false));
+    }
+
+    private static MockHttpServletRequestBuilder statementEmails(long customer, boolean enabled) {
+        return put("/api/customers/{id}/statement-emails", customer).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\": " + enabled + "}");
+    }
+
+    private List<MimeMessage> statementsTo(String email) throws Exception {
+        List<MimeMessage> found = new ArrayList<>();
+        for (var invocation : org.mockito.Mockito.mockingDetails(mail).getInvocations()) {
+            if (invocation.getMethod().getName().equals("send") && invocation.getArgument(0) instanceof MimeMessage message
+                    && message.getAllRecipients()[0].toString().equals(email)) {
+                found.add(message);
+            }
+        }
+        return found;
     }
 
     @Test

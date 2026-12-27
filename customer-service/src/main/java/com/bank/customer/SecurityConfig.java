@@ -17,8 +17,11 @@ class SecurityConfig {
         return ServiceSecurity.build(http, decoder, requests -> requests
                 // Notes about a customer are for staff only; customers never see them.
                 .requestMatchers("/api/customers/*/notes", "/api/customers/*/notes/**").hasRole("STAFF")
+                .requestMatchers(HttpMethod.DELETE, "/api/customers/*").hasAuthority(ServiceSecurity.MANAGER)
                 .requestMatchers(HttpMethod.GET, "/api/customers").hasRole("STAFF")
                 .requestMatchers(HttpMethod.GET, "/api/customers/*").hasAnyRole(ServiceSecurity.PEOPLE)
+                // Only the customer asks for statements by email; staff see whether they have.
+                .requestMatchers(HttpMethod.PUT, "/api/customers/*/statement-emails").hasRole("CUSTOMER")
                 .requestMatchers("/api/customers", "/api/customers/*", "/api/customers/*/transaction-emails")
                 .hasRole("STAFF")
                 // Help: customers ask and staff write to a customer first; both sides read, reply, mark read

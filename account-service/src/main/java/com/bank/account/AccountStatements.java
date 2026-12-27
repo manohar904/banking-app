@@ -101,6 +101,14 @@ public class AccountStatements {
         return new File("statement-" + account.getAccountNumber() + "-" + month + ".pdf", pdf.toBytes());
     }
 
+    /** The month's statement of each account the customer owns, leaving out accounts opened after it. */
+    public List<File> forCustomer(Long customerId, YearMonth month) {
+        return accounts.findByCustomerIdOrderById(customerId).stream()
+                .filter(account -> !month.isBefore(YearMonth.from(account.getCreatedAt().atZone(clock.getZone()))))
+                .map(account -> forMonth(account.getId(), month))
+                .toList();
+    }
+
     /**
      * The account's year in one PDF, for tax returns and record keeping: the balance at the start and end, money
      * in and out, and interest earned, in total and month by month. The year still going shows the year so far.

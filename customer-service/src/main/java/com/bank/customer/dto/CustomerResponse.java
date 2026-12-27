@@ -9,6 +9,7 @@ public record CustomerResponse(
         String lastName,
         String email,
         boolean transactionEmailsEnabled,
+        boolean statementEmailsEnabled,
         Instant createdAt,
         Instant updatedAt) {
 
@@ -19,6 +20,7 @@ public record CustomerResponse(
                 customer.getLastName(),
                 customer.getEmail(),
                 customer.isTransactionEmailsEnabled(),
+                customer.isStatementEmailsEnabled(),
                 customer.getCreatedAt(),
                 customer.getUpdatedAt());
     }

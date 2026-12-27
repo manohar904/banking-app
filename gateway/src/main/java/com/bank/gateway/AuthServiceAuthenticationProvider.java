@@ -26,7 +26,8 @@ import org.springframework.web.client.RestClientException;
 public class AuthServiceAuthenticationProvider implements AuthenticationProvider {
 
     /** A signed-in user, or for two-step sign-in the code that was sent instead. */
-    private record Answer(Long userId, String email, String role, Long customerId, UUID codeId, String sentTo) {
+    private record Answer(Long userId, String email, String role, Long customerId, String staffRole, UUID codeId,
+            String sentTo) {
     }
 
     private final RestClient authService;
@@ -64,7 +65,8 @@ public class AuthServiceAuthenticationProvider implements AuthenticationProvider
         if (answer.getStatusCode().isSameCodeAs(HttpStatus.ACCEPTED)) {
             throw new SignInCodeRequiredException(body.codeId(), body.sentTo());
         }
-        return signedIn(new SignedInUser(body.userId(), body.email(), body.role(), body.customerId()));
+        return signedIn(new SignedInUser(body.userId(), body.email(), body.role(), body.customerId(),
+                body.staffRole()));
     }
 
     /** What the session holds for a signed-in user. */

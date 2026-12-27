@@ -32,6 +32,7 @@ class MyDataController {
         Map<String, List<Map<String, Object>>> parts = new PersonalDataExport(jdbc)
                 .add("profile", """
                         select id as customer_id, first_name, last_name, email, transaction_emails_enabled,
+                               statement_emails_from is not null as statement_emails_enabled,
                                created_at, updated_at
                         from customers where id = ?""", customer)
                 .add("help-conversations", """

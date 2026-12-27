@@ -812,6 +812,23 @@ class GatewayTest {
     }
 
     @Test
+    void someoneWhoseStaffRoleChangesIsSignedOut() throws Exception {
+        forgetDevices();
+        Browser manager = new Browser(port, CHROME_ON_WINDOWS);
+        manager.signIn("staff-password");
+        Browser colleague = device(SAFARI_ON_IPHONE); // user 7
+
+        auth.answer(409, "{}");
+        manager.write("PUT", "/api/auth/staff/7/role", "{\"role\": \"AUDITOR\"}");
+        assertThat(colleague.get("/api/customers").statusCode()).as("nothing changed").isEqualTo(200);
+        auth.answer(200, "{}");
+        assertThat(manager.write("PUT", "/api/auth/staff/7/role", "{\"role\": \"AUDITOR\"}").statusCode()).isEqualTo(200);
+
+        assertThat(colleague.get("/api/customers").statusCode()).isEqualTo(401);
+        assertThat(manager.get("/api/customers").statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void someoneElsesDeviceCannotBeSignedOut() throws Exception {
         forgetDevices();
         Browser laptop = device(CHROME_ON_WINDOWS);

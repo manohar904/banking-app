@@ -86,6 +86,9 @@ final class TransactionMessages {
     /** Published by account-service when an unused account can't be paid from any more, or can again. Always sent. */
     static final Set<String> DORMANCY = Set.of("ACCOUNT_DORMANT", "ACCOUNT_REACTIVATED");
 
+    /** Published by account-service when an account's nominees change. Always sent: it may be someone else in the account. */
+    static final String NOMINEES = "NOMINEES_CHANGED";
+
     /** Exact decimals: as a double, a large amount would show the wrong cents. */
     private static final JsonMapper JSON =
             JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
@@ -111,6 +114,9 @@ final class TransactionMessages {
         }
         if (CARD_SECURITY.contains(type)) {
             return cardSecurity(event, type, data);
+        }
+        if (type.equals(NOMINEES)) {
+            return nominees(event, data);
         }
         if (DORMANCY.contains(type)) {
             return dormancy(event, type, data);
@@ -406,6 +412,20 @@ final class TransactionMessages {
                     : null;
             default -> null;
         };
+    }
+
+    /** Says that they changed, not who they are: names stay out of events. */
+    private static Message nominees(JsonNode event, JsonNode data) {
+        if (!data.has("customerId")) {
+            return null;
+        }
+        int count = data.path("nominees").asInt();
+        String account = "your account ending " + data.path("accountEnding").asString("");
+        return new Message(event.path("eventId").asString(), NOMINEES, data.path("customerId").asLong(),
+                count == 0 ? "The nominees of " + account + " were removed" : "The nominees of " + account + " were changed",
+                (count == 0 ? "It has no nominees now.\n" : "It has " + count + (count == 1 ? " nominee" : " nominees")
+                        + " now. You can see them on the account's page.\n")
+                        + "If this was not you, change your password now.\n");
     }
 
     /** An account not used for a long time was locked, or unlocked again. */

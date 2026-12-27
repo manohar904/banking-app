@@ -1070,6 +1070,33 @@ class CustomerApiIntegrationTest {
     }
 
     @Test
+    void recurringDepositsAreExplainedFromStartToEnd() throws Exception {
+        String email = uniqueEmail();
+        long customer = createCustomer(email);
+        String start = "\",\"data\":{\"customerId\":" + customer + ",\"accountEnding\":\"2277\",";
+
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"RECURRING_DEPOSIT_OPENED"
+                + start + "\"amount\":500.00,\"balanceAfter\":50.00,\"months\":12,\"maturesOn\":\"2027-12-27\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"RECURRING_DEPOSIT_NOT_TAKEN"
+                + start + "\"amount\":500.00,\"missed\":false,\"lastTry\":\"2027-01-30\"}}");
+        transactionEmails.handle("{\"eventId\":\"" + UUID.randomUUID() + "\",\"type\":\"RECURRING_DEPOSIT_PAID_OUT"
+                + start + "\"amount\":1510.00,\"principal\":1500.00,\"interest\":10.00,\"early\":false,"
+                + "\"balanceAfter\":1560.00}}");
+        transactionEmails.sendPending();
+
+        assertThat(emailsTo(email)).hasSize(3)
+                .anySatisfy(message -> assertThat(message.getText())
+                        .contains("The same is saved every month for 12 months").contains("on 2027-12-27"))
+                .anySatisfy(message -> {
+                    assertThat(message.getSubject()).isEqualTo(
+                            "Recurring deposit payment of 500.00 could not be taken from your account ending 2277");
+                    assertThat(message.getText()).contains("until the end of 2027-01-30");
+                })
+                .anySatisfy(message -> assertThat(message.getText())
+                        .contains("You put in 1,500.00 and earned 10.00 in interest."));
+    }
+
+    @Test
     void aReportedPaymentIsConfirmedAndItsOutcomeTold() throws Exception {
         String email = uniqueEmail();
         long customer = createCustomer(email);

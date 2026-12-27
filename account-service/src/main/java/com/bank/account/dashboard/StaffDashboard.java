@@ -34,6 +34,7 @@ public class StaffDashboard {
             BigDecimal heldInSavings, BigDecimal setAsideInPots, long overdrawnAccounts, BigDecimal overdrawnBy,
             long activeLoans, BigDecimal loansOutstanding, long loanRequestsWaiting, long activeCards,
             BigDecimal owedOnCards, long openFlags, long newAccountsThisMonth, BigDecimal heldInFixedDeposits,
+            BigDecimal heldInRecurringDeposits,
             long openDisputes, List<Day> lastDays) {
     }
 
@@ -71,6 +72,9 @@ public class StaffDashboard {
         Long openFlags = jdbc.queryForObject("select count(*) from payment_flags where status = 'OPEN'", Long.class);
         BigDecimal fixedDeposits = jdbc.queryForObject(
                 "select coalesce(sum(principal), 0) from fixed_deposits where status = 'ACTIVE'", BigDecimal.class);
+        BigDecimal recurringDeposits = jdbc.queryForObject("""
+                select coalesce(sum(p.amount), 0) from recurring_deposit_payments p
+                join recurring_deposits d on d.id = p.deposit_id where d.status = 'ACTIVE'""", BigDecimal.class);
         Long openDisputes = jdbc.queryForObject("select count(*) from disputes where status = 'OPEN'", Long.class);
         Long newAccounts = jdbc.queryForObject("select count(*) from accounts where created_at >= ?", Long.class,
                 start(today.withDayOfMonth(1)));
@@ -79,7 +83,7 @@ public class StaffDashboard {
                 (BigDecimal) accounts.get("pots"), number(accounts, "overdrawn"), (BigDecimal) accounts.get("overdrawn_by"),
                 number(loans, "active"), (BigDecimal) loans.get("outstanding"), number(loans, "waiting"),
                 number(cards, "active"), (BigDecimal) cards.get("owed"), openFlags, newAccounts, fixedDeposits,
-                openDisputes, lastDays(today));
+                recurringDeposits, openDisputes, lastDays(today));
     }
 
     /** Oldest first, ending today. Money moved between two of the bank's accounts counts on both sides. */

@@ -37,7 +37,7 @@ public class AccountTransaction {
     private Account account;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, updatable = false, length = 20)
+    @Column(nullable = false, updatable = false, length = 30)
     private TransactionType type;
 
     @Column(nullable = false, updatable = false, precision = 19, scale = 2)

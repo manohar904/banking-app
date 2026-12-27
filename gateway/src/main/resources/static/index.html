@@ -119,7 +119,7 @@
           <option value="AED">AED, UAE dirhams</option>
         </select>
       </label>
-      <p class="muted">An account in another currency needs its exchange rate set first. It can't have loans, cards, overdrafts, fixed deposits, round-ups or scheduled payments.</p>
+      <p class="muted">An account in another currency needs its exchange rate set first. It can't have loans, cards, overdrafts, fixed or recurring deposits, round-ups or scheduled payments.</p>
       <div class="actions">
         <button type="button" data-cancel>Cancel</button>
         <button class="primary" type="submit">Open account</button>
@@ -555,6 +555,28 @@
       <div class="actions">
         <button type="button" data-cancel>Cancel</button>
         <button class="primary" type="submit">Lock it away</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="recurring-deposit-dialog">
+    <form id="recurring-deposit-form" method="dialog" novalidate>
+      <h2>New recurring deposit</h2>
+      <p class="muted">The first payment leaves this account now, and the same amount on this day of each month. It all comes back with its interest at the end. A month without enough money is missed, without a charge.</p>
+      <p id="recurring-deposit-message" class="muted"></p>
+      <p class="form-error" data-form-error hidden></p>
+      <label>Save each month
+        <input name="monthlyAmount" inputmode="decimal" autocomplete="off" placeholder="500.00" required>
+        <span class="field-error" data-error-for="monthlyAmount"></span>
+      </label>
+      <label>For how long
+        <select name="months"></select>
+        <span class="field-error" data-error-for="months"></span>
+      </label>
+      <p id="recurring-deposit-preview" role="status"></p>
+      <div class="actions">
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Start saving</button>
       </div>
     </form>
   </dialog>

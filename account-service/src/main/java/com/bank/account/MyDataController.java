@@ -67,6 +67,15 @@ class MyDataController {
                         select id, account_id, principal, term_months, annual_rate, early_annual_rate, opened_on,
                                matures_on, status, interest_paid, closed_on, created_at
                         from fixed_deposits where account_id in %s order by id""".formatted(MY_ACCOUNTS), c, c)
+                .add("recurring-deposits", """
+                        select id, account_id, monthly_amount, term_months, annual_rate, early_annual_rate, opened_on,
+                               matures_on, status, interest_paid, closed_on, created_at
+                        from recurring_deposits where account_id in %s order by id""".formatted(MY_ACCOUNTS), c, c)
+                .add("recurring-deposit-payments", """
+                        select deposit_id, number, amount, paid_on
+                        from recurring_deposit_payments
+                        where deposit_id in (select id from recurring_deposits where account_id in %s)
+                        order by deposit_id, number""".formatted(MY_ACCOUNTS), c, c)
                 .add("overdraft-interest", """
                         select account_id, month, amount, charged_at
                         from overdraft_interest_months where account_id in %s order by account_id, month"""

@@ -38,9 +38,11 @@ class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/accounts/*/pots", "/api/accounts/*/pots/*/add",
                         "/api/accounts/*/pots/*/take").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/pots/*").hasAnyRole(ServiceSecurity.PEOPLE)
-                // A customer opens and closes fixed deposits from their own accounts; likewise.
+                // A customer opens and closes fixed and recurring deposits from their own accounts; likewise.
                 .requestMatchers(HttpMethod.POST, "/api/accounts/*/fixed-deposits",
                         "/api/accounts/*/fixed-deposits/*/close").hasAnyRole(ServiceSecurity.PEOPLE)
+                .requestMatchers(HttpMethod.POST, "/api/accounts/*/recurring-deposits",
+                        "/api/accounts/*/recurring-deposits/*/close").hasAnyRole(ServiceSecurity.PEOPLE)
                 // A customer sets their own savings goals; @PreAuthorize keeps them to their own accounts.
                 .requestMatchers(HttpMethod.PUT, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.DELETE, "/api/accounts/*/goal").hasAnyRole(ServiceSecurity.PEOPLE)

@@ -357,7 +357,7 @@ async function selectAccount(id, transactionPage = 0) {
   const version = ++selectionVersion;
   if (state.transactionSearch?.accountId !== id) state.transactionSearch = null;
   try {
-    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits] = await Promise.all([
+    const [account, transactions, allowance, summary, goal, spendingAlert, roundUp, categories, budgets, recurring, pots, fixedDeposits, recurringDeposits] = await Promise.all([
       api(`/api/accounts/${id}`),
       api(transactionsPath(id, transactionPage)),
       api(`/api/accounts/${id}/transfer-allowance`),
@@ -372,6 +372,7 @@ async function selectAccount(id, transactionPage = 0) {
       state.accounts.find((known) => known.id === id)?.type === "SAVINGS"
         ? api(`/api/accounts/${id}/pots`).catch(() => undefined) : undefined,
       api(`/api/accounts/${id}/fixed-deposits`).catch(() => undefined),
+      api(`/api/accounts/${id}/recurring-deposits`).catch(() => undefined),
     ]);
     if (version !== selectionVersion) return;
     state.account = account;
@@ -384,6 +385,7 @@ async function selectAccount(id, transactionPage = 0) {
     state.recurring = recurring; // the same
     state.pots = pots; // the same, and for accounts other than savings
     state.fixedDeposits = fixedDeposits; // undefined: could not be loaded
+    state.recurringDeposits = recurringDeposits; // the same
     state.holderNames = isStaff() ? await holderNames(account) : {};
     // Whose limit: the account's owner for staff, the signed-in customer (maybe a joint holder) otherwise.
     state.transferLimit = await api(isStaff() ? `/api/transfer-limit?customerId=${account.customerId}` : "/api/transfer-limit")
@@ -850,6 +852,8 @@ function entryLabel(entry) {
   if (entry.type === "CASHBACK") return "Card cashback";
   if (entry.type === "FIXED_DEPOSIT_OUT") return "Fixed deposit opened";
   if (entry.type === "FIXED_DEPOSIT_IN") return "Fixed deposit paid out";
+  if (entry.type === "RECURRING_DEPOSIT_OUT") return "Recurring deposit payment";
+  if (entry.type === "RECURRING_DEPOSIT_IN") return "Recurring deposit paid out";
   if (entry.type === "REFUND") return "Refund of a disputed payment";
   return titleCase(entry.type);
 }
@@ -1306,6 +1310,80 @@ function confirmCloseDeposit(account, deposit) {
     }, "Close early");
 }
 
+/* ---------- Recurring deposits ---------- */
+
+/** The same amount saved from this account every month, and a button to start another. */
+function recurringDepositsSection(account, data) {
+  if (data === undefined) return null; // Could not be loaded; the rest of the page still works.
+  const items = data.deposits.map((deposit) => {
+    const active = deposit.status === "ACTIVE";
+    const rate = `${moneyFormat.format(deposit.monthlyAmount)} a month for ${deposit.months} months at ${Number(deposit.annualRate).toFixed(2)}% a year`;
+    const missed = deposit.paymentsMissed > 0 ? ` ${deposit.paymentsMissed} missed.` : "";
+    const next = !deposit.nextPaymentOn ? "All payments made."
+      : deposit.paymentLate ? `The payment due on ${formatDay(deposit.nextPaymentOn)} is waiting for enough money.`
+        : `Next payment on ${formatDay(deposit.nextPaymentOn)}.`;
+    return el("li", { class: "pot" },
+      el("div", { class: "goal-head" },
+        el("strong", { class: "money" }, `${moneyFormat.format(deposit.saved)} saved`),
+        active
+          ? el("button", { type: "button", onclick: () => confirmCloseRecurringDeposit(account, deposit) }, "Close early")
+          : el("span", { class: "badge badge-off" }, deposit.status === "MATURED" ? "Paid out" : "Closed early")),
+      el("p", { class: "muted" }, active
+        ? `${rate}. ${deposit.paymentsMade} of ${deposit.months} payments made.${missed} ${next} Pays about ${moneyFormat.format(deposit.interest)} in interest on ${formatDay(deposit.maturesOn)}.`
+        : `${rate}.${missed} Paid out on ${formatDay(deposit.closedOn)} with ${moneyFormat.format(deposit.interest)} in interest.`));
+  });
+  const best = Math.max(...data.terms.map((term) => Number(term.annualRate)));
+  return el("div", { class: "goal" },
+    el("div", { class: "goal-head" },
+      el("h3", {}, "Recurring deposits"),
+      el("button", { type: "button", onclick: () => openRecurringDepositDialog(account, data) }, "New recurring deposit")),
+    items.length
+      ? el("ul", { class: "pot-list" }, ...items)
+      : el("p", { class: "muted" }, `Save the same amount every month for 6, 12 or 24 months and earn up to ${best.toFixed(2)}% a year. It all comes back to this account with its interest.`));
+}
+
+let recurringDepositAccount = null;
+
+function openRecurringDepositDialog(account, data) {
+  recurringDepositAccount = account;
+  const form = $("recurring-deposit-form");
+  form.reset();
+  showFormError(form, null);
+  clearFieldErrors(form);
+  form.elements.months.replaceChildren(...data.terms.map((term) =>
+    el("option", { value: term.months }, `${term.months} months at ${Number(term.annualRate).toFixed(2)}% a year`)));
+  $("recurring-deposit-message").textContent = `Between ${moneyFormat.format(data.minAmount)} and ${moneyFormat.format(data.maxAmount)} a month. `
+    + `You can close it early, but then it earns ${Number(data.earlyAnnualRate).toFixed(2)}% a year for the days the money was held.`;
+  updateRecurringDepositPreview();
+  $("recurring-deposit-dialog").showModal();
+}
+
+/** Roughly what it will come to; the exact interest depends on the days in the months. */
+function updateRecurringDepositPreview() {
+  const form = $("recurring-deposit-form");
+  const amount = form.elements.monthlyAmount.value.trim().replace(/,/g, "");
+  const term = state.recurringDeposits?.terms.find((one) => String(one.months) === form.elements.months.value);
+  if (!term || !AMOUNT_PATTERN.test(amount) || !(Number(amount) > 0)) {
+    $("recurring-deposit-preview").textContent = "";
+    return;
+  }
+  const saved = Number(amount) * term.months;
+  // The first payment is held for all the months, the last for one.
+  const interest = (Number(amount) * Number(term.annualRate) * term.months * (term.months + 1)) / 2400;
+  $("recurring-deposit-preview").textContent = `Saves ${moneyFormat.format(saved)} and earns about ${moneyFormat.format(interest)} in interest.`;
+}
+
+function confirmCloseRecurringDeposit(account, deposit) {
+  openConfirm("Close this recurring deposit early?",
+    `${moneyFormat.format(deposit.saved)} comes back to the account now with ${moneyFormat.format(deposit.interestIfClosedNow)} in interest, and nothing more is saved. `
+      + `If you keep it going until ${formatDay(deposit.maturesOn)} it earns about ${moneyFormat.format(deposit.interest)}.`,
+    async () => {
+      await api(`/api/accounts/${account.id}/recurring-deposits/${deposit.id}/close`, { method: "POST" });
+      toast("Recurring deposit closed. The money is back in the account.");
+      await selectAccount(account.id);
+    }, "Close early");
+}
+
 let nicknameAccount = null;
 
 function openNicknameDialog(account) {
@@ -1687,7 +1765,7 @@ function accountPanel() {
   transfer.onclick = () => submit("transfer");
 
   const rows = transactions.content.map((entry) => {
-    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN", "REFUND"].includes(entry.type);
+    const isCredit = ["DEPOSIT", "TRANSFER_IN", "LOAN_PAYOUT", "INTEREST", "ROUND_UP_IN", "CASHBACK", "FIXED_DEPOSIT_IN", "RECURRING_DEPOSIT_IN", "REFUND"].includes(entry.type);
     return el("tr", {},
       el("td", {}, dateFormat.format(new Date(entry.createdAt))),
       el("td", {}, el("span", { class: "txn" },
@@ -1732,6 +1810,7 @@ function accountPanel() {
     account.type === "SAVINGS" ? savingsGoalSection(account, state.goal) : null,
     account.type === "SAVINGS" ? potsSection(account, state.pots) : null,
     fixedDepositsSection(account, state.fixedDeposits),
+    recurringDepositsSection(account, state.recurringDeposits),
     isStaff()
       ? el("form", {
           class: "money-form",
@@ -1786,6 +1865,7 @@ const SEARCH_KINDS = [
   ["INTEREST", "Interest", [["type", "INTEREST"]]],
   ["CASHBACK", "Card cashback", [["type", "CASHBACK"]]],
   ["FIXED_DEPOSIT", "Fixed deposits", [["type", "FIXED_DEPOSIT_OUT"], ["type", "FIXED_DEPOSIT_IN"]]],
+  ["RECURRING_DEPOSIT", "Recurring deposits", [["type", "RECURRING_DEPOSIT_OUT"], ["type", "RECURRING_DEPOSIT_IN"]]],
   ["REFUND", "Refunds", [["type", "REFUND"]]],
   ["ROUND_UP", "Round-ups", [["type", "ROUND_UP_OUT"], ["type", "ROUND_UP_IN"]]],
 ];
@@ -3024,6 +3104,7 @@ function dashboardPanel() {
     statTile("In checking accounts", moneyFormat.format(figures.heldInChecking)),
     statTile("In savings accounts", moneyFormat.format(figures.heldInSavings), `${moneyFormat.format(figures.setAsideInPots)} of it in pots`),
     statTile("Locked in fixed deposits", moneyFormat.format(figures.heldInFixedDeposits ?? 0), "not counted in the accounts"),
+    statTile("Saved in recurring deposits", moneyFormat.format(figures.heldInRecurringDeposits ?? 0), "not counted in the accounts"),
     statTile("Lent in loans", moneyFormat.format(figures.loansOutstanding), `${count(figures.activeLoans)} active loans still to repay`),
     statTile("Owed on cards", moneyFormat.format(figures.owedOnCards), `${count(figures.activeCards)} open cards`),
   ];
@@ -5003,6 +5084,23 @@ $("deposit-form").onsubmit = (event) => {
       body: { amount: form.elements.amount.value.trim().replace(/,/g, ""), months: Number(form.elements.months.value) },
     });
     toast("Fixed deposit opened.");
+    await selectAccount(account.id);
+  });
+};
+
+$("recurring-deposit-form").oninput = updateRecurringDepositPreview;
+
+$("recurring-deposit-form").onsubmit = (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const account = recurringDepositAccount;
+  submitDialog($("recurring-deposit-dialog"), form, async () => {
+    await api(`/api/accounts/${account.id}/recurring-deposits`, {
+      method: "POST",
+      // As a string, so no cents are lost on the way.
+      body: { monthlyAmount: form.elements.monthlyAmount.value.trim().replace(/,/g, ""), months: Number(form.elements.months.value) },
+    });
+    toast("Recurring deposit opened. The first payment has been taken.");
     await selectAccount(account.id);
   });
 };

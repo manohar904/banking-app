@@ -453,6 +453,11 @@ final class TransactionMessages {
             case "CASHBACK_PAID" -> "Card cashback of %s paid into your account ending %s";
             case "FIXED_DEPOSIT_OPENED" -> "Fixed deposit of %s opened from your account ending %s";
             case "FIXED_DEPOSIT_PAID_OUT" -> "Fixed deposit paid out: %s into your account ending %s";
+            case "RECURRING_DEPOSIT_OPENED" -> "Recurring deposit opened: %s saved from your account ending %s";
+            case "RECURRING_DEPOSIT_PAYMENT" -> "Recurring deposit payment of %s from your account ending %s";
+            case "RECURRING_DEPOSIT_NOT_TAKEN" ->
+                    "Recurring deposit payment of %s could not be taken from your account ending %s";
+            case "RECURRING_DEPOSIT_PAID_OUT" -> "Recurring deposit paid out: %s into your account ending %s";
             case "TRANSFER_SENT" -> "Transfer of %s from your account ending %s";
             case "TRANSFER_RECEIVED" -> "Transfer of %s to your account ending %s";
             case "LOAN_PAID_OUT" -> "Loan of %s paid into your account ending %s";
@@ -499,13 +504,24 @@ final class TransactionMessages {
                     + " you asked to be told about. Payments still go through as normal.\n"
                     + "You can change or remove this alert on the account's page.\n";
         }
+        if (data.has("lastTry")) {
+            return data.path("missed").asBoolean(false)
+                    ? "There was not enough money, so this month was missed. The deposit carries on next month.\n"
+                    : "There was not enough money in the account. We try again every hour until the end of "
+                            + data.path("lastTry").asString() + "; after that this month is missed and the deposit"
+                            + " carries on next month.\n";
+        }
         if (data.path("creditLimit").isNumber()) {
             return "The card's limit is " + money(data.path("creditLimit"))
                     + ". Purchases that would go over it are refused.\n";
         }
         if (data.path("balanceAfter").isNumber()) {
             String fixedDeposit = "";
-            if (data.has("maturesOn")) {
+            if (data.has("maturesOn") && data.path("months").isNumber()) {
+                fixedDeposit = "The same is saved every month for " + data.path("months").asInt()
+                        + " months, and all of it is paid back with its interest on "
+                        + data.path("maturesOn").asString() + ".\n";
+            } else if (data.has("maturesOn")) {
                 fixedDeposit = "It is paid back with its interest on " + data.path("maturesOn").asString() + ".\n";
             } else if (data.path("principal").isNumber() && data.path("interest").isNumber()) {
                 fixedDeposit = "You put in " + money(data.path("principal")) + " and earned "

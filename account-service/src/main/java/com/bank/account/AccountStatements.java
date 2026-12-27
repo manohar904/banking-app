@@ -347,6 +347,8 @@ public class AccountStatements {
             case CASHBACK -> "Card cashback";
             case FIXED_DEPOSIT_OUT -> "Fixed deposit opened";
             case FIXED_DEPOSIT_IN -> "Fixed deposit paid out";
+            case RECURRING_DEPOSIT_OUT -> "Recurring deposit payment";
+            case RECURRING_DEPOSIT_IN -> "Recurring deposit paid out";
             case REFUND -> "Refund of a disputed payment";
         };
     }

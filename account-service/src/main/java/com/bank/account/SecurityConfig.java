@@ -18,6 +18,15 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder decoder) throws Exception {
         return ServiceSecurity.build(http, decoder, requests -> requests
+                // Only managers decide on credit, limits, prices, flagged and disputed payments, and big actions.
+                .requestMatchers(HttpMethod.POST, "/api/loans/*/approve", "/api/loans/*/reject", "/api/cards",
+                        "/api/disputes/*/resolve", "/api/payment-flags/*/review", "/api/approvals/*/approve",
+                        "/api/billers", "/api/accounts/*/reactivate").hasAuthority(ServiceSecurity.MANAGER)
+                .requestMatchers(HttpMethod.PUT, "/api/accounts/*/overdraft", "/api/cards/*/limit",
+                        "/api/exchange-rates/*", "/api/billers/*", "/api/transfer-limit")
+                .hasAuthority(ServiceSecurity.MANAGER)
+                .requestMatchers(HttpMethod.DELETE, "/api/accounts/*", "/api/transfer-limit")
+                .hasAuthority(ServiceSecurity.MANAGER)
                 .requestMatchers(HttpMethod.GET, "/api/accounts", "/api/accounts/**").hasAnyRole(ServiceSecurity.PEOPLE)
                 .requestMatchers(HttpMethod.POST, "/api/accounts/*/transfer").hasAnyRole(ServiceSecurity.PEOPLE)
                 // A customer sets up round-ups on their own accounts; @PreAuthorize keeps them to their own.

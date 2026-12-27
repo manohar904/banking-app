@@ -52,8 +52,13 @@ public final class TestGateway {
         registry.add("bank.internal.issuers[gateway]", () -> url() + InternalTokens.PUBLIC_KEYS_PATH);
     }
 
-    /** A token for a signed-in person, as the gateway would send it. customerId is null for staff. */
+    /** A token for a signed-in person, as the gateway would send it. customerId is null for staff, who are managers. */
     public String forUser(long userId, String role, Long customerId) {
-        return tokens.forUser(userId, role, customerId);
+        return tokens.forUser(userId, role, customerId, "STAFF".equals(role) ? StaffRole.MANAGER.name() : null);
+    }
+
+    /** A token for a member of staff with this role; null for one signed in from before there were roles. */
+    public String forStaff(long userId, StaffRole role) {
+        return tokens.forUser(userId, "STAFF", null, role == null ? null : role.name());
     }
 }

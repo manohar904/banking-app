@@ -91,7 +91,7 @@ public class SignedInDevices {
             current = register(request, user, Instant.ofEpochMilli(request.getSession().getCreationTime()));
         }
         List<DeviceView> devices = new ArrayList<>();
-        for (Map.Entry<String, Device> entry : stored(user).entrySet()) {
+        for (Map.Entry<String, Device> entry : stored(user.userId()).entrySet()) {
             Device device = entry.getValue();
             Session session = sessions.findById(device.sessionId());
             if (session == null) {
@@ -109,7 +109,7 @@ public class SignedInDevices {
 
     /** Signs one of the user's devices out. False if the user has no such device. */
     boolean signOut(SignedInUser user, String deviceId) {
-        Device device = stored(user).get(deviceId);
+        Device device = stored(user.userId()).get(deviceId);
         if (device == null) {
             return false;
         }
@@ -122,7 +122,7 @@ public class SignedInDevices {
     int signOutOthers(SignedInUser user, HttpServletRequest request) {
         String current = currentDevice(request);
         int signedOut = 0;
-        for (String deviceId : stored(user).keySet()) {
+        for (String deviceId : stored(user.userId()).keySet()) {
             if (!deviceId.equals(current) && signOut(user, deviceId)) {
                 signedOut++;
             }
@@ -130,14 +130,20 @@ public class SignedInDevices {
         return signedOut;
     }
 
+    /** Ends every session of someone whose staff role changed, so the old one stops counting at once. */
+    void signOutEverywhere(long userId) {
+        stored(userId).values().forEach(device -> sessions.deleteById(device.sessionId()));
+        redis.delete(KEY + userId);
+    }
+
     static String currentDevice(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
         return session != null && session.getAttribute(DEVICE) instanceof String id ? id : null;
     }
 
-    private Map<String, Device> stored(SignedInUser user) {
+    private Map<String, Device> stored(long userId) {
         Map<String, Device> devices = new java.util.LinkedHashMap<>();
-        redis.<String, String>opsForHash().entries(KEY + user.userId())
+        redis.<String, String>opsForHash().entries(KEY + userId)
                 .forEach((id, value) -> devices.put(id, json.readValue(value, Device.class)));
         return devices;
     }

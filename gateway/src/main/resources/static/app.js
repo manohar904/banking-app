@@ -50,6 +50,13 @@ function resetState() {
 resetState();
 
 const isStaff = () => state.user?.role === "STAFF";
+const STAFF_ROLES = {
+  MANAGER: ["Manager", "Can do everything."],
+  TELLER: ["Teller", "Daily work with customers. Decisions such as loans, limits and rates need a manager."],
+  AUDITOR: ["Auditor", "Sees everything and changes nothing."],
+};
+/** Without a staff role (signed in since before there were roles) only reading works, as for an auditor. */
+const staffRoleName = (role) => STAFF_ROLES[role]?.[0] ?? "Read only";
 
 // Bumped on every navigation, so a slow response for an old selection is ignored.
 let selectionVersion = 0;
@@ -472,7 +479,7 @@ function welcomePanel() {
       el("button", { type: "button", class: "welcome-tile tile-approvals", onclick: () => openApprovals() },
         el("strong", {}, "Approvals"), el("span", {}, "Approve or turn down big actions colleagues asked for.")),
       el("button", { type: "button", class: "welcome-tile tile-staff", onclick: () => openStaff() },
-        el("strong", {}, "Staff"), el("span", {}, "See who works here and add a colleague.")),
+        el("strong", {}, "Staff"), el("span", {}, "See who works here and what they may do.")),
       el("button", { type: "button", class: "welcome-tile tile-dashboard", onclick: () => openDashboard() },
         el("strong", {}, "Dashboard"), el("span", {}, "The bank at a glance: totals and what needs doing.")),
       el("button", { type: "button", class: "welcome-tile tile-report", onclick: () => openReport() },
@@ -680,7 +687,7 @@ function customerPanel() {
       isStaff() ? el("div", { class: "button-row" },
         el("button", { type: "button", onclick: () => openCustomerDialog(customer) }, "Edit"),
         el("button", { type: "button", onclick: openSetLoginDialog }, "Set password"),
-        el("button", { type: "button", class: "danger", onclick: confirmDeleteCustomer }, "Delete"),
+        el("button", { type: "button", class: "danger manager-only", onclick: confirmDeleteCustomer }, "Delete"),
         el("button", { type: "button", onclick: closeCustomer }, "Close")) : null),
     transactionEmailsRow(customer),
     notesSection(customer),
@@ -1023,7 +1030,7 @@ function overdraftSection(account) {
       overdrawn ? el("span", { class: "badge badge-danger" }, "Overdrawn") : null),
     el("p", { class: "muted" }, text),
     el("form", {
-      class: "money-form",
+      class: "money-form manager-only",
       novalidate: "",
       onsubmit: async (event) => {
         event.preventDefault();
@@ -1066,6 +1073,7 @@ function dormantSection(account) {
   const since = dayFormat.format(new Date(account.dormantSince));
   const button = isStaff() ? el("button", {
     type: "button",
+    class: "manager-only",
     onclick: async () => {
       button.disabled = true;
       try {
@@ -1739,7 +1747,7 @@ function transferLimitSection(account, limits) {
     }
   };
   const form = el("form", {
-    class: "money-form",
+    class: isStaff() ? "money-form manager-only" : "money-form",
     novalidate: "",
     onsubmit: async (event) => {
       event.preventDefault();
@@ -1784,7 +1792,7 @@ function transferLimitSection(account, limits) {
         ? `Remove your lower limit to go back to ${moneyFormat.format(limits.staffLimit ?? limits.bankLimit)}. To go higher, ask the bank through Help.`
         : "To raise it, ask the bank through Help."),
     form,
-    reset ? el("div", { class: "button-row" }, reset) : null,
+    reset ? el("div", { class: isStaff() ? "button-row manager-only" : "button-row" }, reset) : null,
     error);
 }
 
@@ -1884,7 +1892,7 @@ function accountPanel() {
         el("button", { type: "button", onclick: () => openNicknameDialog(account) },
           account.nickname ? "Rename" : "Name this account"),
         isStaff() ? null : el("button", { type: "button", onclick: () => openQrDialog(account) }, "Get paid by QR"),
-        isStaff() ? el("button", { type: "button", class: "danger", onclick: confirmDeleteAccount }, "Delete account") : null)),
+        isStaff() ? el("button", { type: "button", class: "danger manager-only", onclick: confirmDeleteAccount }, "Delete account") : null)),
     el("div", { class: `balance-card balance-${account.type.toLowerCase()}` },
       el("p", { class: "balance-label" }, "Balance"),
       el("p", { class: "balance money" }, inCurrency(account.balance, account)),
@@ -2917,7 +2925,7 @@ function loanActions(loan) {
     approve.onclick = () => run(approve, "approve", undefined, "Loan approved and paid in.");
     const note = el("input", { name: "note", maxlength: "300", autocomplete: "off", placeholder: "Optional, shown to the customer" });
     const reject = el("button", { type: "submit", class: "danger" }, "Reject");
-    return el("div", {},
+    return el("div", { class: "manager-only" },
       el("div", { class: "money-form" }, approve),
       el("form", {
         class: "money-form",
@@ -3363,7 +3371,7 @@ function flagBoardPanel() {
         el("span", { class: "badge badge-off" }, FLAG_REASONS[reason] ?? reason))),
       flag.reviewNote ? el("small", { class: "muted block" }, `Note: ${flag.reviewNote}`) : null,
       flag.status === "OPEN"
-        ? el("div", { class: "button-row" },
+        ? el("div", { class: "button-row manager-only" },
             el("button", { type: "button", onclick: () => openFlagReview(flag, "LOOKS_FINE") }, "Looks fine"),
             el("button", { type: "button", class: "danger", onclick: () => openFlagReview(flag, "FRAUD") }, "Fraud"))
         : null);
@@ -3518,7 +3526,7 @@ function disputeBoardPanel() {
     dispute.details ? el("p", {}, `“${dispute.details}”`) : null,
     dispute.answer ? el("small", { class: "muted block" }, `Answer: ${dispute.answer}`) : null,
     dispute.status === "OPEN"
-      ? el("div", { class: "button-row" },
+      ? el("div", { class: "button-row manager-only" },
           el("button", { type: "button", onclick: () => openDisputeDecision(dispute, "REFUNDED") }, "Refund"),
           el("button", { type: "button", class: "danger", onclick: () => openDisputeDecision(dispute, "REJECTED") }, "Don't refund"))
       : null));
@@ -4063,7 +4071,7 @@ function cardsSection() {
       el("div", { class: "button-row" },
         // With one card its own Freeze button does the same.
         activeCount > 1 ? el("button", { type: "button", class: "danger", onclick: (event) => freezeAllCards(event.currentTarget) }, "Freeze all cards") : null,
-        isStaff() ? el("button", { type: "button", onclick: openCardDialog }, "Issue card") : null)),
+        isStaff() ? el("button", { type: "button", class: "manager-only", onclick: openCardDialog }, "Issue card") : null)),
     items.length
       ? el("ul", { class: "account-list" }, ...items)
       : el("p", { class: "empty" }, isStaff() ? "This customer has no credit cards." : "You have no credit cards."),
@@ -4284,7 +4292,7 @@ function cardLimitForm(card) {
   });
   const error = el("span", { class: "field-error", role: "alert" });
   const save = el("button", { type: "submit" }, "Change limit");
-  return el("div", {},
+  return el("div", { class: "manager-only" },
     el("h3", { class: "spaced-top" }, "Spending limit"),
     el("form", {
       class: "money-form",
@@ -4533,7 +4541,8 @@ async function showApp(user) {
   $("login-view").hidden = true;
   $("app").hidden = false;
   $("user-menu").hidden = false;
-  $("user-email").textContent = user.email;
+  $("user-email").textContent = isStaff() ? `${user.email} · ${staffRoleName(user.staffRole)}` : user.email;
+  document.body.classList.toggle("not-manager", isStaff() && user.staffRole !== "MANAGER");
   $("new-customer").hidden = !isStaff();
   $("audit-log").hidden = !isStaff();
   $("sidebar").hidden = !isStaff();
@@ -5713,7 +5722,7 @@ async function openExchangeRates() {
   const rows = rates.rates.map((rate) => {
     const input = el("input", { inputmode: "decimal", autocomplete: "off", value: rate.inrPerUnit ?? "", "aria-label": `Rupees per ${rate.currency}` });
     const error = el("span", { class: "field-error", role: "alert" });
-    const save = el("button", { type: "submit" }, "Save");
+    const save = el("button", { type: "submit", class: "manager-only" }, "Save");
     return el("form", {
       class: "money-form",
       novalidate: "",
@@ -5756,7 +5765,7 @@ async function openExchangeRates() {
  */
 function approvalAsked(result) {
   if (!result?.approvalRequired) return false;
-  toast("Sent for approval. It happens once another member of staff approves it under Approvals.");
+  toast("Sent for approval. It happens once another manager approves it under Approvals.");
   return true;
 }
 
@@ -5811,18 +5820,32 @@ async function openApprovals(dialog = staffDialog()) {
         el("p", { class: "muted" }, `Asked by ${mine ? "you" : actorName(names, approval.requestedByUserId)}, ${dateFormat.format(new Date(approval.requestedAt))}`
           + (lapsed ? " · lapsed" : ` · lapses ${dateFormat.format(new Date(approval.expiresAt))}`))),
       el("span", { class: "button-row" },
-        mine || lapsed ? null : el("button", { type: "button", class: "primary", onclick: () => decide(approval, "approve", "Approved and carried out.") }, "Approve"),
-        el("button", { type: "button", class: mine ? "" : "danger", onclick: () => decide(approval, "reject", mine ? "Request taken back." : "Turned down.") }, mine ? "Take back" : "Turn down")));
+        mine || lapsed ? null : el("button", { type: "button", class: "primary manager-only", onclick: () => decide(approval, "approve", "Approved and carried out.") }, "Approve"),
+        el("button", { type: "button", class: mine ? "" : "danger manager-only", onclick: () => decide(approval, "reject", mine ? "Request taken back." : "Turned down.") }, mine ? "Take back" : "Turn down")));
   });
   dialog.append(
     el("h2", {}, "Approvals"),
-    el("p", { class: "muted" }, "Big deposits, withdrawals and transfers, overdraft increases, raised transfer limits and large card limits happen only when a second member of staff approves them. If one can't be done right now (for example there isn't the money), nothing changes and it keeps waiting."),
+    el("p", { class: "muted" }, "Big deposits, withdrawals and transfers, overdraft increases, raised transfer limits and large card limits happen only when a manager other than whoever asked approves them. If one can't be done right now (for example there isn't the money), nothing changes and it keeps waiting."),
     rows.length ? el("ul", { class: "plain-list" }, ...rows) : el("p", { class: "empty" }, "Nothing is waiting."),
     el("div", { class: "actions" }, el("button", { type: "button", onclick: () => dialog.close() }, "Close")));
   if (!dialog.open) dialog.showModal();
 }
 
 /** Staff and their colleagues. A new colleague waits for someone other than whoever added them. */
+function staffRoleSelect(selected) {
+  return el("select", { name: "role", "aria-label": "Role" }, ...Object.entries(STAFF_ROLES).map(([value, [name]]) =>
+    el("option", value === selected ? { value, selected: "" } : { value }, name)));
+}
+
+function openStaffRoleDialog(member, done) {
+  const role = staffRoleSelect(member.role);
+  openFormDialog(`Role of ${member.email}`, "They are signed out everywhere and have the new role when they sign in again. All staff are emailed.",
+    [el("label", {}, "Role", role)], "Change role", async () => {
+      await api(`/api/auth/staff/${member.id}/role`, { method: "PUT", body: { role: role.value } });
+      await done();
+    });
+}
+
 async function openStaff(dialog = staffDialog()) {
   let staff;
   let names;
@@ -5842,11 +5865,11 @@ async function openStaff(dialog = staffDialog()) {
   };
   const rows = staff.map((member) => el("li", { class: "notify-row" },
     el("div", {},
-      el("strong", {}, member.email, member.id === me ? " (you)" : ""),
+      el("strong", {}, member.email, member.id === me ? " (you) " : " ", el("span", { class: "badge badge-off" }, staffRoleName(member.role))),
       el("p", { class: "muted" }, member.pending
         ? `Waiting for approval · added by ${member.addedByUserId === me ? "you" : actorName(names, member.addedByUserId)}`
         : `Since ${dayFormat.format(new Date(member.createdAt))}`)),
-    member.pending ? el("span", { class: "button-row" },
+    member.pending ? el("span", { class: "button-row manager-only" },
       member.addedByUserId === me ? null : el("button", {
         type: "button",
         class: "primary",
@@ -5870,13 +5893,19 @@ async function openStaff(dialog = staffDialog()) {
             toast(error.message, "error");
           }
         },
-      }, member.addedByUserId === me ? "Take back" : "Turn down")) : null));
+      }, member.addedByUserId === me ? "Take back" : "Turn down"))
+      : member.id === me ? null : el("button", {
+        type: "button",
+        class: "manager-only",
+        onclick: () => openStaffRoleDialog(member, () => reload(`${member.email} was signed out. The new role counts from their next sign-in.`)),
+      }, "Change role")));
 
   const email = el("input", { type: "email", autocomplete: "off", "aria-label": "Email" });
   const password = el("input", { type: "password", autocomplete: "new-password", minlength: "12", "aria-label": "Password" });
   const error = el("span", { class: "field-error", role: "alert" });
   const add = el("button", { type: "submit" }, "Add");
-  const active = staff.filter((member) => !member.pending).length;
+  const role = staffRoleSelect("TELLER");
+  const managers = staff.filter((member) => !member.pending && member.role === "MANAGER").length;
   const form = el("form", {
     class: "money-form",
     novalidate: "",
@@ -5893,23 +5922,25 @@ async function openStaff(dialog = staffDialog()) {
       }
       add.disabled = true;
       try {
-        const added = await api("/api/auth/staff", { method: "POST", body: { email: email.value.trim(), password: password.value } });
-        await reload(added.pending ? `${added.email} was added and waits for another member of staff to approve them.` : `${added.email} can sign in now.`);
+        const added = await api("/api/auth/staff", { method: "POST", body: { email: email.value.trim(), password: password.value, role: role.value } });
+        await reload(added.pending ? `${added.email} was added and waits for another manager to approve them.` : `${added.email} can sign in now.`);
       } catch (failure) {
         error.textContent = Object.values(failure.fieldErrors ?? {}).join(" ") || failure.message;
         add.disabled = false;
       }
     },
-  }, el("label", {}, "Email", email), el("label", {}, "Password", password), add, error);
+  }, el("label", {}, "Email", email), el("label", {}, "Password", password), el("label", {}, "Role", role), add, error);
 
   dialog.append(
     el("h2", {}, "Staff"),
     rows.length ? el("ul", { class: "plain-list" }, ...rows) : null,
-    el("h3", { class: "spaced-top" }, "Add a colleague"),
-    el("p", { class: "muted" }, active > 1
-      ? "They can sign in once another member of staff, not you, approves them here. All staff are emailed. Share the password securely; they should change it."
-      : "As the only member of staff, you can add the second alone, so that someone can approve your big actions. All staff are emailed. Share the password securely; they should change it."),
-    form,
+    el("ul", { class: "muted" }, ...Object.values(STAFF_ROLES).map(([name, what]) => el("li", {}, el("strong", {}, name), `: ${what}`))),
+    el("div", { class: "manager-only" },
+      el("h3", { class: "spaced-top" }, "Add a colleague"),
+      el("p", { class: "muted" }, managers > 1
+        ? "They can sign in once another manager, not you, approves them here. All staff are emailed. Share the password securely; they should change it."
+        : "As the only manager, you can add people alone. Add a second manager, so that someone can approve your big actions. All staff are emailed. Share the password securely; they should change it."),
+      form),
     el("div", { class: "actions" }, el("button", { type: "button", onclick: () => dialog.close() }, "Close")));
   if (!dialog.open) dialog.showModal();
 }
@@ -6201,14 +6232,14 @@ async function openBillers() {
     billers.length ? el("ul", { class: "pot-list" }, ...billers.map((biller) => el("li", { class: "pot" },
       el("div", { class: "goal-head" },
         el("strong", {}, biller.name),
-        el("div", { class: "button-row" },
+        el("div", { class: "button-row manager-only" },
           el("button", { type: "button", onclick: () => edit(biller) }, "Change"),
           el("button", { type: "button", onclick: () => toggle(biller) }, biller.active ? "Turn off" : "Turn on"))),
       el("p", { class: "muted" }, `${billerCategory(biller.category)} · ${biller.referenceLabel}${biller.active ? "" : " · off"}`))))
       : el("p", { class: "empty" }, "No billers yet. Customers see Bills once there is one."),
     el("div", { class: "actions" },
       el("button", { type: "button", onclick: () => dialog.close() }, "Close"),
-      el("button", { type: "button", class: "primary", onclick: () => edit(null) }, "Add a biller")));
+      el("button", { type: "button", class: "primary manager-only", onclick: () => edit(null) }, "Add a biller")));
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();

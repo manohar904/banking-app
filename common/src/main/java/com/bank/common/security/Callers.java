@@ -15,6 +15,11 @@ public final class Callers {
                 .anyMatch(authority -> "ROLE_STAFF".equals(authority.getAuthority()));
     }
 
+    public static boolean isManager(Authentication authentication) {
+        return authentication.getAuthorities().stream()
+                .anyMatch(authority -> ServiceSecurity.MANAGER.equals(authority.getAuthority()));
+    }
+
     /** Null for anyone who is not a customer. */
     public static Long customerIdOf(Authentication authentication) {
         return authentication instanceof JwtAuthenticationToken token

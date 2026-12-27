@@ -1,5 +1,6 @@
 package com.bank.auth;
 
+import com.bank.common.security.StaffRole;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -61,6 +62,11 @@ public class AppUser {
 
     private Long approvedByUserId;
 
+    /** What a member of staff may do. Null for customers. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private StaffRole staffRole;
+
     private AppUser(String email, String passwordHash, Role role, Long customerId) {
         this.email = email;
         this.passwordHash = passwordHash;
@@ -68,16 +74,25 @@ public class AppUser {
         this.customerId = customerId;
     }
 
+    /** The first member of staff, a manager. */
     public static AppUser staff(String email, String passwordHash) {
-        return new AppUser(email, passwordHash, Role.STAFF, null);
+        AppUser user = new AppUser(email, passwordHash, Role.STAFF, null);
+        user.staffRole = StaffRole.MANAGER;
+        return user;
     }
 
     /** A member of staff added in the app by another. pending: they wait for a second member of staff to approve. */
-    public static AppUser staffAddedBy(String email, String passwordHash, Long addedBy, boolean pending) {
+    public static AppUser staffAddedBy(String email, String passwordHash, Long addedBy, boolean pending,
+            StaffRole staffRole) {
         AppUser user = new AppUser(email, passwordHash, Role.STAFF, null);
         user.addedByUserId = addedBy;
         user.pending = pending;
+        user.staffRole = staffRole;
         return user;
+    }
+
+    public void changeStaffRole(StaffRole staffRole) {
+        this.staffRole = staffRole;
     }
 
     public void approve(Long by) {

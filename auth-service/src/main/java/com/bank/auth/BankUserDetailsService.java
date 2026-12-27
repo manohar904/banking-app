@@ -21,7 +21,7 @@ public class BankUserDetailsService implements UserDetailsService {
         // A member of staff waiting for approval is not known yet: the same answer as a wrong email.
         return userRepository.findByEmail(email.trim().toLowerCase(Locale.ROOT)).filter(user -> !user.isPending())
                 .map(user -> new BankUserDetails(user.getId(), user.getEmail(), user.getPasswordHash(),
-                        user.getRole(), user.getCustomerId()))
+                        user.getRole(), user.getCustomerId(), user.getStaffRole()))
                 .orElseThrow(() -> new UsernameNotFoundException("Unknown user."));
     }
 }

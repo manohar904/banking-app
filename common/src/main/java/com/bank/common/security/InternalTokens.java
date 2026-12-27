@@ -47,6 +47,7 @@ public class InternalTokens {
     static final String ROLE_CLAIM = "role";
     static final String USER_ID_CLAIM = "uid";
     static final String CUSTOMER_ID_CLAIM = "customerId";
+    static final String STAFF_ROLE_CLAIM = "staffRole";
 
     private static final Duration LIFETIME = Duration.ofSeconds(60);
 
@@ -85,9 +86,17 @@ public class InternalTokens {
 
     /** A token for a signed-in person. customerId is null for staff. Only the gateway's are trusted. */
     public String forUser(long userId, String role, Long customerId) {
+        return forUser(userId, role, customerId, null);
+    }
+
+    /** staffRole is a StaffRole, or null for a customer. Staff whose token has none can only read. */
+    public String forUser(long userId, String role, Long customerId, String staffRole) {
         JwtClaimsSet.Builder claims = claims(String.valueOf(userId), role).claim(USER_ID_CLAIM, userId);
         if (customerId != null) {
             claims.claim(CUSTOMER_ID_CLAIM, customerId);
+        }
+        if (staffRole != null) {
+            claims.claim(STAFF_ROLE_CLAIM, staffRole);
         }
         return encode(claims);
     }

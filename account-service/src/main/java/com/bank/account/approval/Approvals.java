@@ -152,6 +152,9 @@ public class Approvals {
         Long me = userIdOf(caller);
         Approval approval = lockPending(id);
         boolean own = me.equals(approval.requestedByUserId());
+        if (!own && !Callers.isManager(caller)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a manager can turn down a colleague's request.");
+        }
         decide(id, own ? "CANCELLED" : "REJECTED", me, note == null || note.isBlank() ? null : note.strip());
         events.record(own ? "APPROVAL_CANCELLED" : "APPROVAL_REJECTED", auditId(id),
                 customerData(approval.kind(), approval.customerId()));

@@ -180,6 +180,8 @@ h3 { font-size: 1rem; font-weight: 650; }
 
 .spaced-top { margin-top: 24px; }
 
+/* Shown to managers only. The services decide; this only saves a refusal. */
+body.not-manager .manager-only { display: none; }
 body.customer-view .layout { grid-template-columns: minmax(0, 1fr); max-width: 860px; }
 
 .layout {

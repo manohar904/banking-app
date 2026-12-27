@@ -182,8 +182,8 @@
         <span class="field-error" data-error-for="toAccountId"></span>
       </label>
       <div id="request-payee"></div>
-      <label>Their account number
-        <input name="fromAccountNumber" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="12 digits" required>
+      <label>Their account number or payment name
+        <input name="fromAccountNumber" autocomplete="off" autocapitalize="none" maxlength="25" placeholder="12 digits or name@bank" required>
         <span class="field-error" data-error-for="fromAccountNumber"></span>
       </label>
       <label>Amount
@@ -216,7 +216,7 @@
       </label>
       <label class="checkbox-row"><input type="checkbox" name="includeMe" checked> Include my own share</label>
       <fieldset class="split-fieldset">
-        <legend>Who shares it <small class="muted">(their account numbers, up to 10)</small></legend>
+        <legend>Who shares it <small class="muted">(their account numbers or payment names, up to 10)</small></legend>
         <datalist id="split-payees"></datalist>
         <div id="split-people"></div>
         <button type="button" id="split-add">Add a person</button>

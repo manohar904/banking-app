@@ -810,6 +810,11 @@ limit, or **Decline** it, which the asker is told about. The asker sees each req
 cancel it while it is waiting. Unanswered requests expire after 30 days; answered ones stay in the lists
 for 60 days.
 
+Instead of an account number, the asker can type the other person's [payment name](#pay-by-name), such as
+`ramu@bank`, here and when splitting a bill. The name is looked up when the request is sent, so it still reaches
+the same person if they change the name later, and the asker's list shows the name they typed (`askedAddress`,
+migration V43).
+
 The asker never sees the other person's name, only the account number they typed (or their own payee
 name for it), so typing account numbers can't be used to find out whose they are. Paying twice pays
 once, and with too little money nothing is paid and the request keeps waiting. A customer can have 20

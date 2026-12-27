@@ -121,9 +121,10 @@ class MyDataController {
                 .add("money-requests", """
                         select id,
                                case when requester_customer_id = ? then 'you asked' else 'you were asked' end as direction,
-                               amount, note, status, created_at, expires_at, answered_at, split_id
+                               amount, note, status, created_at, expires_at, answered_at, split_id,
+                               case when requester_customer_id = ? then payer_address end as you_asked
                         from money_requests where requester_customer_id = ? or payer_customer_id = ? order by id""",
-                        c, c, c)
+                        c, c, c, c)
                 .add("disputes", """
                         select id, card_transaction_id, account_transaction_id, amount, reason, details, answer, status,
                                created_at, resolved_at

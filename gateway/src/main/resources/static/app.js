@@ -3772,7 +3772,8 @@ function moneyRequestsSection() {
           el("button", { type: "button", onclick: () => confirmDeclineRequest(request) }, "Decline"))
       : null)));
   const sentRows = sent.map((request) => el("tr", {},
-    el("td", {}, payeeNameOf(request.askedAccountNumber)
+    el("td", {}, request.askedAddress ? el("span", {}, request.askedAddress)
+      : payeeNameOf(request.askedAccountNumber)
         ? el("span", {}, `${payeeNameOf(request.askedAccountNumber)} `, el("small", { class: "number muted" }, request.askedAccountNumber))
         : el("span", {}, "Account ", el("span", { class: "number" }, request.askedAccountNumber)),
       el("small", { class: "muted block" },
@@ -3838,8 +3839,8 @@ function addSplitPerson() {
   if (list.children.length >= MAX_SPLIT_PEOPLE) return;
   const index = list.children.length + 1;
   const input = el("input", {
-    name: "person", inputmode: "numeric", autocomplete: "off", maxlength: "12", placeholder: "12 digits",
-    list: "split-payees", "aria-label": `Person ${index}'s account number`,
+    name: "person", autocomplete: "off", autocapitalize: "none", maxlength: "25", placeholder: "12 digits or name@bank",
+    list: "split-payees", "aria-label": `Person ${index}'s account number or payment name`,
   });
   input.addEventListener("input", updateSplitPreview);
   const remove = el("button", { type: "button", "aria-label": `Remove person ${index}`, onclick: () => {
@@ -3865,7 +3866,7 @@ function updateSplitPreview() {
   const people = others + (includeMe ? 1 : 0);
   const preview = $("split-preview");
   if (!Number.isFinite(cents) || cents <= 0 || others === 0) {
-    preview.textContent = "Enter the total and at least one account number to see each share.";
+    preview.textContent = "Enter the total and at least one person to see each share.";
     return;
   }
   const base = Math.floor(cents / people);
@@ -5011,7 +5012,7 @@ $("request-form").onsubmit = (event) => {
       // The amount is sent as a string, so no cents are lost on the way.
       body: {
         toAccountId: Number(form.elements.toAccountId.value),
-        fromAccountNumber: form.elements.fromAccountNumber.value.trim(),
+        fromAccountNumber: form.elements.fromAccountNumber.value.trim().replace(/[\s-]/g, ""),
         amount: form.elements.amount.value.trim(),
         note: form.elements.note.value.trim() || null,
       },
